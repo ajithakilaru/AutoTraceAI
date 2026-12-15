@@ -1,0 +1,195 @@
+# Requirements
+
+Each requirement has an identifier, the roadmap phase that delivers it, and acceptance
+criteria that can be checked by a test or an inspection. Phases are defined in
+[roadmap.md](roadmap.md).
+
+Status on 2026-12-15: NFR-06, NFR-07 and the configuration part of NFR-01 are met by
+Phase 0. Everything else is planned.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| Run | One execution of one scenario with one seed and one configuration. |
+| Observable telemetry | Signals a real diagnostic system could see: ego state, perceived objects, controller commands. |
+| Ground truth | Information available only because this is a simulation: true object states, injected fault labels and fault parameters. |
+| Blind diagnosis | Diagnosis that reads observable telemetry only. |
+| Failure | A run in which a deterministic safety metric crosses its configured threshold. |
+| Counterfactual | A re-run of a scenario with exactly one factor changed and the same seed. |
+
+## Functional requirements
+
+### FR-01 Scenario execution (Phase 1)
+
+The system shall execute driving scenarios in HighwayEnv from a declarative scenario
+configuration.
+
+- AC1: A scenario defined in a configuration file runs to completion from one command.
+- AC2: Two runs with the same seed, configuration and dependency versions produce
+  identical telemetry.
+- AC3: An invalid scenario configuration is rejected before simulation starts, with an
+  error naming the offending field.
+
+### FR-02 Simulation-only controllers (Phase 1)
+
+The system shall provide controllers that drive the ego vehicle in simulation.
+
+- AC1: At least one longitudinal and one lateral controller run behind a common interface.
+- AC2: Controller parameters are set in configuration, in SI units.
+- AC3: Controller modules and documentation state that they are simulation-only.
+
+### FR-03 Telemetry recording (Phase 2)
+
+The system shall record time-stamped telemetry for every run.
+
+- AC1: Every record conforms to a versioned Pydantic schema.
+- AC2: Observable telemetry and ground truth are written to separate files.
+- AC3: Every run has a manifest holding the seed, configuration hash, dependency
+  versions and schema version.
+
+### FR-04 Telemetry storage and query (Phase 2)
+
+The system shall store telemetry as Parquet and query it with DuckDB.
+
+- AC1: A recorded run read back from Parquet equals what was written.
+- AC2: A query across several runs returns results without loading all runs into memory.
+
+### FR-05 Deterministic safety metrics (Phase 3)
+
+The system shall compute safety metrics and detect failures deterministically.
+
+- AC1: Time-to-collision, time headway, minimum distance, collision and lane departure
+  are computed from telemetry, each covered by unit tests with hand-calculated values.
+- AC2: The same telemetry always produces the same metrics and failure verdicts.
+- AC3: The safety package imports no ML and no LLM library.
+
+### FR-06 Fault injection (Phase 4)
+
+The system shall inject configurable faults into simulation runs.
+
+- AC1: At least three fault families are supported, for example sensor noise, sensor
+  latency and actuator degradation.
+- AC2: A fault's label and parameters are written to the ground-truth store only.
+- AC3: A run with no fault configured is identical to a run made without the fault
+  injection layer.
+
+### FR-07 Blind ML failure-pattern identification (Phase 5)
+
+The system shall identify failure patterns from observable telemetry using machine learning.
+
+- AC1: Feature extraction reads observable telemetry only; a test fails if a diagnosis
+  module imports the fault package or reads the ground-truth store.
+- AC2: The output is a ranked list of candidate failure mechanisms with scores, each
+  labelled as a hypothesis.
+- AC3: Evaluation against ground truth runs as a separate step, on runs held out from
+  training, and reports its metrics with the seed and configuration hash.
+
+### FR-08 Counterfactual validation (Phase 6)
+
+The system shall test a candidate failure mechanism by counterfactual simulation.
+
+- AC1: A counterfactual run changes exactly one factor and reuses the original seed.
+- AC2: Each candidate receives a verdict of supported contributing factor, not
+  supported, or inconclusive, from a documented deterministic rule.
+- AC3: The verdict stores the identifiers of the runs it is based on.
+
+### FR-09 Scenario minimization (Phase 7)
+
+The system shall reduce a failing scenario to a smaller scenario that still fails.
+
+- AC1: The minimized scenario reproduces the same failure type as the original.
+- AC2: Removing any single remaining element from the result makes the failure
+  disappear, or the result is marked as not fully minimized with the reason.
+- AC3: Minimization stops within a configured budget of simulation runs.
+
+### FR-10 Regression test generation (Phase 8)
+
+The system shall generate a regression test from a minimized scenario.
+
+- AC1: The generated artefact is a pytest test plus a scenario file.
+- AC2: The generated test fails against the configuration that produced the failure and
+  can be run with `uv run pytest` without manual edits.
+- AC3: The test records the seed, configuration hash and originating run identifier.
+
+### FR-11 Agentic orchestration (Phase 9)
+
+The system shall orchestrate the diagnosis workflow as a LangGraph graph.
+
+- AC1: The graph covers detection, diagnosis, counterfactual validation, minimization
+  and test generation.
+- AC2: The agent reaches simulation, metrics and ML only through typed tools; safety
+  metrics and verdicts come from those tools and are never produced by the LLM.
+- AC3: The agent has no tool that reads ground truth.
+- AC4: The whole workflow runs without an LLM using a deterministic policy, so that
+  tests and CI need no API key.
+
+### FR-12 Dashboard (Phase 10)
+
+The system shall present runs and findings in a Streamlit dashboard.
+
+- AC1: A user can browse runs, view telemetry plots and read a diagnosis report.
+- AC2: Every finding is shown with its status: hypothesis, supported contributing
+  factor or inconclusive.
+- AC3: The dashboard reads stored results only and triggers no hidden computation of
+  safety metrics.
+
+### FR-13 Diagnosis report (Phase 9)
+
+The system shall produce a report for each diagnosed failure.
+
+- AC1: The report lists the failure, the candidates, the counterfactual evidence, the
+  verdicts and the regression test.
+- AC2: Every number in the report is traceable to a stored run.
+
+## Non-functional requirements
+
+### NFR-01 Reproducibility
+
+- AC1: Every run is identified by seed, configuration hash and dependency versions.
+- AC2: The configuration hash is the same on Windows and Linux for the same settings.
+- AC3: Dependencies are locked in `uv.lock`.
+
+### NFR-02 Ground-truth isolation
+
+- AC1: Ground truth and observable data live in separate modules and separate files.
+- AC2: An automated check fails the build if a blind component depends on ground truth.
+
+### NFR-03 Deterministic safety logic
+
+- AC1: Safety metrics and verdict rules contain no randomness and no LLM calls.
+
+### NFR-04 Units
+
+- AC1: Internal quantities are in SI units, and names or schema metadata state the unit.
+
+### NFR-05 Honest reporting
+
+- AC1: Every published result names the command, seed and configuration hash behind it.
+- AC2: Findings use the three-status vocabulary; the documents list known limitations.
+
+### NFR-06 Code quality
+
+- AC1: `uv run ruff check .`, `uv run ruff format --check .` and `uv run mypy` pass.
+- AC2: `uv run pytest` passes.
+- AC3: Public modules, classes and functions have docstrings.
+
+### NFR-07 Modularity
+
+- AC1: The package uses a src layout with one subpackage per responsibility.
+- AC2: Dependencies between subpackages follow the direction given in
+  [architecture.md](architecture.md).
+
+### NFR-08 Continuous integration
+
+- AC1: A GitHub Actions workflow runs lint, format check, type check and tests on every
+  push and pull request.
+
+### NFR-09 Licensing and data
+
+- AC1: The project uses only open-source dependencies and data generated by its own
+  simulations. It contains no proprietary automotive code or datasets.
+
+### NFR-10 Portability
+
+- AC1: The test suite passes on Windows and Linux with Python 3.11.

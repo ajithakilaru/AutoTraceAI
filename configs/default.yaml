@@ -1,0 +1,12 @@
+# Default AutoTrace AI configuration.
+# Validated by autotrace_ai.config.AutoTraceConfig; unknown keys are rejected.
+# All physical quantities added in later phases use SI units.
+
+schema_version: 1
+
+reproducibility:
+  seed: 42
+
+paths:
+  data_dir: data
+  runs_dir: data/runs
