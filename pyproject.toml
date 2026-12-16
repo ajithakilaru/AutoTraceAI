@@ -6,9 +6,16 @@ readme = "README.md"
 authors = [{ name = "Ajitha" }]
 requires-python = ">=3.11,<3.12"
 dependencies = [
+    "gymnasium>=1.4.0",
+    "highway-env>=1.12.2",
+    "numpy>=2.4.6",
+    "pillow>=13.0.0",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.5",
 ]
+
+[project.scripts]
+autotrace-ai = "autotrace_ai.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.12.18,<0.13.0"]
@@ -26,6 +33,9 @@ dev = [
 testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 xfail_strict = true
+markers = [
+    "render: needs pygame offscreen rendering",
+]
 
 [tool.ruff]
 line-length = 100
@@ -47,14 +57,23 @@ select = [
     "RUF", # ruff-specific
 ]
 
+# __init__ arguments are documented in the class docstring (Google style).
+ignore = ["D105", "D107"]
+
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["D"]
+"examples/**" = ["D"]
 
 [tool.mypy]
 python_version = "3.11"
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "examples"]
 plugins = ["pydantic.mypy"]
+
+# HighwayEnv ships without type information (no py.typed). See ADR-014.
+[[tool.mypy.overrides]]
+module = ["highway_env", "highway_env.*"]
+ignore_missing_imports = true

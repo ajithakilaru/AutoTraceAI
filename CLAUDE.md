@@ -16,6 +16,8 @@ uv run pytest              # tests
 uv run ruff check .        # lint
 uv run ruff format .       # format (use --check to verify only)
 uv run mypy                # strict type check of src and tests
+uv run python -m autotrace_ai.data_dictionary   # regenerate docs/data_dictionary.md
+uv run autotrace-ai simulate configs/scenarios/cut_in.json   # headless run
 uv add <pkg>               # add a runtime dependency
 uv add --dev <pkg>         # add a development dependency
 ```
@@ -28,9 +30,14 @@ never hard-code path separators.
 
 - `src/autotrace_ai/`: the package. One subpackage per responsibility; the map is in
   `docs/architecture.md`.
-- `configs/`: YAML configuration, validated by `autotrace_ai.config`.
+- `src/autotrace_ai/schemas/`: public domain models. `src/autotrace_ai/ground_truth/`:
+  hidden models (fault configuration, true state). `src/autotrace_ai/interfaces/`:
+  Protocols between components.
+- `configs/`: project settings (YAML) and example scenarios and faults (JSON).
 - `tests/`: pytest suite.
-- `docs/`: requirements, architecture, roadmap, limitations, decisions.
+- `docs/`: requirements, architecture, simulation, roadmap, limitations, decisions, data
+  dictionary.
+- `examples/`: runnable examples, checked by mypy and run by a test.
 - `data/`: run outputs. Git-ignored; never commit it.
 
 ## Engineering rules
@@ -47,12 +54,17 @@ never hard-code path separators.
 - Write modular, typed, testable and documented Python. mypy runs in strict mode and
   public functions and classes have Google-style docstrings.
 - Use SI units internally (m, s, m/s, m/s², rad, kg). Convert only at input and output
-  boundaries, and put the unit in the name where it is not obvious (`speed_mps`).
+  boundaries. Every schema field that holds a physical quantity ends in a unit suffix
+  (`_s`, `_m`, `_mps`, `_mps2`, `_rad`); a test enforces this.
+- Every schema field has a description. After changing a schema, regenerate the data
+  dictionary. If a golden scenario hash changes, update it deliberately and say so.
+- Components talk through the Protocols in `autotrace_ai.interfaces`. No simulator
+  type or simulator-specific unit may appear in a schema or an interface.
 
 ### Reproducibility
 
-- Every run must be reproducible from its seed, configuration hash and dependency
-  versions. Record all three with each run.
+- Every run must be reproducible from its scenario hash, which covers the seed, and its
+  dependency versions. Record both with each run.
 - Take randomness only from generators seeded from the run seed. Never use global or
   unseeded random state.
 
@@ -61,8 +73,12 @@ never hard-code path separators.
 - Separate simulation ground truth from diagnostic and ML inputs, in code and in storage.
 - Never expose injected fault labels or hidden fault configurations to blind diagnosis
   algorithms. Ground truth is used only to score a diagnosis after it has been made.
-- Diagnosis, ML feature and agent code must not import from `autotrace_ai.faults` or
-  read the ground-truth store.
+- Code in `schemas`, `interfaces/blind.py`, `simulation/controllers.py`, `diagnosis`, `counterfactual`,
+  `minimization`, `regression`, `agents` and `dashboard` must not import
+  `autotrace_ai.ground_truth` or `autotrace_ai.faults`, and must use absolute imports.
+  `tests/test_boundary.py` enforces this; do not weaken that test.
+- True distances and speeds are hidden too, not only fault labels. The blind side
+  learns about a failure through `FailureSignature` only.
 
 ### Safety and claims
 
@@ -76,6 +92,21 @@ never hard-code path separators.
 - The controllers are simulation-only and must not be presented as production-ready
   driving software.
 - Do not use proprietary automotive code or datasets.
+
+### Simulation
+
+- Obtain safety-relevant ground truth (positions, speeds, accelerations, collisions) from
+  the simulator's vehicle state, never from reward values.
+- Do not use randomly sampled actions except in installation smoke tests.
+- Never substitute synthetic results when simulator execution fails: raise
+  `SimulationError` with the original exception as cause.
+- Keep the physics rate (`time_step_s`) and the control rate (`control_period_s`)
+  distinct, and say which one a statement refers to. See `docs/simulation.md`.
+- Within `src/`, only `simulation/highway_env_backend.py` may import HighwayEnv
+  (`tests/test_boundary.py` checks this). Changes to HighwayEnv's
+  default behaviour are listed in `docs/simulation.md`; keep that list current.
+- Runs are headless by default. Never set `SDL_VIDEODRIVER=dummy`: HighwayEnv then
+  renders blank images.
 
 ### Completion
 

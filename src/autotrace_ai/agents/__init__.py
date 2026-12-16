@@ -1,4 +1,4 @@
 """LangGraph orchestration of the diagnosis workflow.
 
-Not implemented yet: planned for roadmap phase 9 (see ``docs/roadmap.md``).
+Not implemented yet: planned for roadmap phase 11 (see ``docs/roadmap.md``).
 """

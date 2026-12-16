@@ -4,23 +4,26 @@ Each requirement has an identifier, the roadmap phase that delivers it, and acce
 criteria that can be checked by a test or an inspection. Phases are defined in
 [roadmap.md](roadmap.md).
 
-Status on 2026-12-15: NFR-06, NFR-07 and the configuration part of NFR-01 are met by
-Phase 0. Everything else is planned.
+Status on 2026-12-15: FR-01, FR-02, FR-14, FR-15, NFR-02, NFR-04, NFR-06, NFR-07 and
+NFR-08 are met, and NFR-01 is met as far as hashing and the lock file go. Everything
+else is planned.
 
 ## Terms
 
 | Term | Meaning |
 |---|---|
 | Run | One execution of one scenario with one seed and one configuration. |
-| Observable telemetry | Signals a real diagnostic system could see: ego state, perceived objects, controller commands. |
-| Ground truth | Information available only because this is a simulation: true object states, injected fault labels and fault parameters. |
-| Blind diagnosis | Diagnosis that reads observable telemetry only. |
+| Public data | What a real diagnostic system could see: scenario, ego motion, perceived lead vehicle, controller commands, and which requirement failed when. |
+| True kinematics | The true state of every vehicle. Hidden from diagnosis; read by the safety oracle. |
+| Fault label | The injected fault type and its parameters. Hidden from diagnosis; used only for offline scoring. |
+| Ground truth | True kinematics and fault labels together. |
+| Blind diagnosis | Diagnosis that reads public data only. |
 | Failure | A run in which a deterministic safety metric crosses its configured threshold. |
 | Counterfactual | A re-run of a scenario with exactly one factor changed and the same seed. |
 
 ## Functional requirements
 
-### FR-01 Scenario execution (Phase 1)
+### FR-01 Scenario execution (Phase 3)
 
 The system shall execute driving scenarios in HighwayEnv from a declarative scenario
 configuration.
@@ -31,7 +34,7 @@ configuration.
 - AC3: An invalid scenario configuration is rejected before simulation starts, with an
   error naming the offending field.
 
-### FR-02 Simulation-only controllers (Phase 1)
+### FR-02 Simulation-only controllers (Phase 3)
 
 The system shall provide controllers that drive the ego vehicle in simulation.
 
@@ -39,53 +42,55 @@ The system shall provide controllers that drive the ego vehicle in simulation.
 - AC2: Controller parameters are set in configuration, in SI units.
 - AC3: Controller modules and documentation state that they are simulation-only.
 
-### FR-03 Telemetry recording (Phase 2)
+### FR-03 Telemetry recording (Phase 4)
 
 The system shall record time-stamped telemetry for every run.
 
 - AC1: Every record conforms to a versioned Pydantic schema.
-- AC2: Observable telemetry and ground truth are written to separate files.
+- AC2: Public data, true kinematics and fault labels are written to separate files.
 - AC3: Every run has a manifest holding the seed, configuration hash, dependency
   versions and schema version.
 
-### FR-04 Telemetry storage and query (Phase 2)
+### FR-04 Telemetry storage and query (Phase 4)
 
 The system shall store telemetry as Parquet and query it with DuckDB.
 
 - AC1: A recorded run read back from Parquet equals what was written.
 - AC2: A query across several runs returns results without loading all runs into memory.
 
-### FR-05 Deterministic safety metrics (Phase 3)
+### FR-05 Deterministic safety metrics (Phase 5)
 
 The system shall compute safety metrics and detect failures deterministically.
 
-- AC1: Time-to-collision, time headway, minimum distance, collision and lane departure
-  are computed from telemetry, each covered by unit tests with hand-calculated values.
-- AC2: The same telemetry always produces the same metrics and failure verdicts.
-- AC3: The safety package imports no ML and no LLM library.
+- AC1: Collision, minimum distance, time-to-collision and time headway are computed from
+  true kinematics, each covered by unit tests with hand-calculated values.
+- AC2: The same run always produces the same metrics and failure verdicts.
+- AC3: The safety package imports no ML and no LLM library and reads no fault label.
+- AC4: A failed run yields a public failure signature that contains no true distance or
+  true relative speed.
 
-### FR-06 Fault injection (Phase 4)
+### FR-06 Fault injection (Phase 6)
 
 The system shall inject configurable faults into simulation runs.
 
-- AC1: At least three fault families are supported, for example sensor noise, sensor
-  latency and actuator degradation.
+- AC1: Braking response delay, distance observation bias and relative velocity
+  observation delay are supported, each with a configurable magnitude and activation time.
 - AC2: A fault's label and parameters are written to the ground-truth store only.
 - AC3: A run with no fault configured is identical to a run made without the fault
   injection layer.
 
-### FR-07 Blind ML failure-pattern identification (Phase 5)
+### FR-07 Blind ML failure-pattern identification (Phase 7)
 
-The system shall identify failure patterns from observable telemetry using machine learning.
+The system shall identify failure patterns from public data using machine learning.
 
-- AC1: Feature extraction reads observable telemetry only; a test fails if a diagnosis
-  module imports the fault package or reads the ground-truth store.
+- AC1: Feature extraction reads public data only; a test fails if a diagnosis module
+  imports the fault or ground-truth packages.
 - AC2: The output is a ranked list of candidate failure mechanisms with scores, each
   labelled as a hypothesis.
 - AC3: Evaluation against ground truth runs as a separate step, on runs held out from
   training, and reports its metrics with the seed and configuration hash.
 
-### FR-08 Counterfactual validation (Phase 6)
+### FR-08 Counterfactual validation (Phase 8)
 
 The system shall test a candidate failure mechanism by counterfactual simulation.
 
@@ -94,7 +99,7 @@ The system shall test a candidate failure mechanism by counterfactual simulation
   supported, or inconclusive, from a documented deterministic rule.
 - AC3: The verdict stores the identifiers of the runs it is based on.
 
-### FR-09 Scenario minimization (Phase 7)
+### FR-09 Scenario minimization (Phase 9)
 
 The system shall reduce a failing scenario to a smaller scenario that still fails.
 
@@ -103,7 +108,7 @@ The system shall reduce a failing scenario to a smaller scenario that still fail
   disappear, or the result is marked as not fully minimized with the reason.
 - AC3: Minimization stops within a configured budget of simulation runs.
 
-### FR-10 Regression test generation (Phase 8)
+### FR-10 Regression test generation (Phase 10)
 
 The system shall generate a regression test from a minimized scenario.
 
@@ -112,7 +117,7 @@ The system shall generate a regression test from a minimized scenario.
   can be run with `uv run pytest` without manual edits.
 - AC3: The test records the seed, configuration hash and originating run identifier.
 
-### FR-11 Agentic orchestration (Phase 9)
+### FR-11 Agentic orchestration (Phase 11)
 
 The system shall orchestrate the diagnosis workflow as a LangGraph graph.
 
@@ -124,7 +129,7 @@ The system shall orchestrate the diagnosis workflow as a LangGraph graph.
 - AC4: The whole workflow runs without an LLM using a deterministic policy, so that
   tests and CI need no API key.
 
-### FR-12 Dashboard (Phase 10)
+### FR-12 Dashboard (Phase 12)
 
 The system shall present runs and findings in a Streamlit dashboard.
 
@@ -134,7 +139,7 @@ The system shall present runs and findings in a Streamlit dashboard.
 - AC3: The dashboard reads stored results only and triggers no hidden computation of
   safety metrics.
 
-### FR-13 Diagnosis report (Phase 9)
+### FR-13 Diagnosis report (Phase 11)
 
 The system shall produce a report for each diagnosed failure.
 
@@ -142,17 +147,56 @@ The system shall produce a report for each diagnosed failure.
   verdicts and the regression test.
 - AC2: Every number in the report is traceable to a stored run.
 
+### FR-14 Domain schemas and interfaces (Phase 2)
+
+The system shall define validated data models and software interfaces that all later
+phases build on.
+
+- AC1: Pydantic models exist for scenario, vehicle, traffic actor, scenario event,
+  simulation, controller, fault, safety requirement, observation, action, telemetry
+  sample, simulation result, failure signature and experiment metadata.
+- AC2: Emergency braking, cut-in and stop-and-go scenarios can be expressed, each with a
+  valid JSON example, and each scenario type has its own validation rule.
+- AC3: Nominal operation and the three fault mechanisms of FR-06 can be configured.
+- AC4: Validation rejects wrong units, out-of-range physical parameters, invalid
+  durations, references to unknown actors and events outside the scenario, each shown
+  by a negative test.
+- AC5: Interfaces exist for the simulation backend, driving controller, observation
+  processor, fault injector, telemetry recorder and safety metric evaluator, and none
+  of them exposes a simulator-specific type.
+- AC6: The scenario hash is deterministic: independent of key order, list order,
+  number notation and operating system.
+- AC7: Every model survives a JSON round trip unchanged.
+- AC8: `docs/data_dictionary.md` documents every field with its unit and is checked
+  against the models by a test.
+
+### FR-15 HighwayEnv simulation backend (Phase 3)
+
+The system shall execute scenarios in HighwayEnv through the `SimulationBackend` interface.
+
+- AC1: Lane count, lane width, vehicle geometry, limits and initial states, and scripted
+  speed and lane changes of a `ScenarioConfig` are reproduced in the simulator.
+- AC2: Physics and control rates are taken from the scenario, and one backend step
+  advances exactly one control period.
+- AC3: Ego commands are continuous acceleration and steering, saturated at the vehicle limits.
+- AC4: True position, speed, acceleration and collision status are read from the
+  simulator's vehicle state, not from rewards.
+- AC5: Runs are headless by default; RGB rendering is optional and does not change the run.
+- AC6: Simulator failures raise an error; no substitute data is produced.
+- AC7: `autotrace-ai simulate` runs a scenario from the command line.
+
 ## Non-functional requirements
 
 ### NFR-01 Reproducibility
 
-- AC1: Every run is identified by seed, configuration hash and dependency versions.
+- AC1: Every run is identified by its scenario hash, which covers the seed, and by its
+  dependency versions.
 - AC2: The configuration hash is the same on Windows and Linux for the same settings.
 - AC3: Dependencies are locked in `uv.lock`.
 
 ### NFR-02 Ground-truth isolation
 
-- AC1: Ground truth and observable data live in separate modules and separate files.
+- AC1: Ground truth and public data live in separate packages and separate files.
 - AC2: An automated check fails the build if a blind component depends on ground truth.
 
 ### NFR-03 Deterministic safety logic
@@ -161,7 +205,8 @@ The system shall produce a report for each diagnosed failure.
 
 ### NFR-04 Units
 
-- AC1: Internal quantities are in SI units, and names or schema metadata state the unit.
+- AC1: Internal quantities are in SI units, and every field holding a physical quantity
+  states its unit in its name. A test checks this for all schema models.
 
 ### NFR-05 Honest reporting
 

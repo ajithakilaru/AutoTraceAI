@@ -124,3 +124,141 @@ enabled for `src`. mypy runs in strict mode with the Pydantic plugin over `src` 
 
 Consequences: Strict typing costs some effort when untyped third-party libraries
 arrive; per-module overrides will be recorded here when needed.
+
+## ADR-009: Roadmap renumbered; schemas and interfaces come before simulation
+
+Date: 2026-12-15. Status: Accepted.
+
+Context: The first roadmap went from the foundation (Phase 0) straight to a simulation
+harness. The data contracts would then have been shaped by HighwayEnv.
+
+Decision: Insert a phase that defines schemas and interfaces before any simulator code,
+and number the foundation as Phase 1. Old to new: 0 to 1; new 2; 1 to 3; 2 to 4; 3 to 5;
+4 to 6; 5 to 7; 6 to 8; 7 to 9; 8 to 10; 9 to 11; 10 to 12; 11 to 13; 12 to 14.
+
+Consequences: Phase numbers in ADR-001 to ADR-008 use the old numbering; "Phase 5" in
+ADR-004 is now Phase 7. The simulator adapter is written against fixed contracts.
+
+## ADR-010: Hidden data has its own package and three visibility tiers
+
+Date: 2026-12-15. Status: Accepted. Refines ADR-004.
+
+Context: ADR-004 separated "observable" from "ground truth". Two things were unclear:
+where fault configuration lives, and whether the safety metrics may use true distances.
+If metrics used the perceived distance, a distance bias fault could hide a collision
+course from the oracle. If true distances were public, a diagnosis could subtract
+perceived from true and read the fault off directly.
+
+Decision: Public models live in `autotrace_ai.schemas`. Hidden models live in
+`autotrace_ai.ground_truth`, in two tiers: true kinematics and safety metric values
+(`reference`), read by the execution loop and the safety oracle; and fault labels
+(`faults`), read by fault injection and offline scoring. The oracle hands the blind
+side a `FailureSignature` that holds violated requirements, the time of the first
+violation and ego-measured context, and no true distance or speed. The experiment hash
+is private, because it differs between nominal and faulty runs of one scenario.
+A test enforces the import boundary now, ahead of the ML phase.
+
+Consequences: The safety oracle moves from the blind side to the execution side. The
+diagnosis cannot use metric values such as the minimum true gap as features. The time
+of first violation is truth-derived and public; this is accepted and listed as a limitation.
+
+## ADR-011: Interfaces are Protocols over simulator-independent schemas
+
+Date: 2026-12-15. Status: Accepted.
+
+Context: HighwayEnv is the first simulator; CARLA is a possible second. The diagnosis
+must not depend on either.
+
+Decision: The six component interfaces are `typing.Protocol` classes. Only
+`SimulationBackend` may touch a simulator, and it returns `WorldState`: SI units,
+road-aligned coordinates, lane 0 rightmost. No simulator type appears in any schema
+or interface. The backend is step-based (`reset`, `step`, `close`); the run loop,
+observation, fault injection, control and recording are shared by all backends.
+
+Consequences: An adapter owns all unit and frame conversion. A new backend needs no
+inheritance and no change downstream. The `WorldState` abstraction limits scenarios to
+what a road-aligned frame can express.
+
+## ADR-012: Scenario hash covers behaviour, in canonical order
+
+Date: 2026-12-15. Status: Accepted. Extends ADR-003.
+
+Context: The hash identifies a scenario across files, machines and counterfactual
+variants. It should change when behaviour can change and only then.
+
+Decision: `scenario_hash` is the SHA-256 of the canonical JSON of the validated model,
+without `name` and `description`. Actors, events and requirements are sorted during
+validation, so file order does not matter. Defaults are part of the hash. The seed is
+part of the scenario. Negative zero is hashed as zero. Golden hashes of the three
+example scenarios are pinned in a test.
+
+Consequences: Renaming a scenario keeps its hash. Changing a default value or adding a
+field changes every hash, which the golden test makes visible. One scenario run with
+two seeds has two hashes.
+
+## ADR-013: The data dictionary is generated from the models
+
+Date: 2026-12-15. Status: Accepted.
+
+Context: A hand-written field reference goes stale as soon as a model changes.
+
+Decision: `docs/data_dictionary.md` is produced by `python -m autotrace_ai.data_dictionary`
+from field names, types, constraints and descriptions. Units are derived from field-name
+suffixes. A test fails if the file differs from the generator output or if a field
+lacks a description or a unit suffix.
+
+Consequences: Every field must have a description. Conventions and cross-field rules
+are prose inside the generator and still need manual upkeep.
+
+## ADR-014: HighwayEnv adapter subclasses AbstractEnv and owns the physics loop
+
+Date: 2026-12-15. Status: Accepted.
+
+Context: HighwayEnv's ready-made environments spawn random IDM traffic, cap speeds at
+40 m/s, let braking vehicles reverse, count physics steps by floating-point floor
+division and compute a pandas-based observation on every step. AutoTrace needs scripted,
+repeatable scenes and true vehicle state.
+
+Decision: The adapter subclasses HighwayEnv's `AbstractEnv`, so seeding, the action type,
+the road, the vehicle model, collision checks and the offscreen viewer are HighwayEnv's
+own. It overrides scene construction (from `ScenarioConfig`), the physics loop (step
+count from the schema, early stop at ego collision) and `step` (no observation, no
+reward). Vehicles subclass HighwayEnv's kinematic `Vehicle` to take scenario geometry and
+limits and to floor speed at zero. Traffic actors are scripted at physics rate. Ego
+commands use `ContinuousAction` with ranges equal to the vehicle limits. All of this
+lives in one module; HighwayEnv is not patched.
+
+Consequences: Runs are about 20 to 40 times faster than with HighwayEnv's observation
+enabled, and scenes are fully determined by the schema. The adapter depends on
+HighwayEnv internals (`_simulate`, `_reset`, `Vehicle.step`), so an upgrade may break
+it; the version is pinned by `uv.lock` and the integration tests will show breakage.
+
+## ADR-015: mypy override for HighwayEnv
+
+Date: 2026-12-15. Status: Accepted. Applies ADR-008.
+
+Context: highway-env ships no type information. Strict mypy rejects importing it and
+subclassing its classes.
+
+Decision: `ignore_missing_imports` for `highway_env.*` in `pyproject.toml`, and
+`# type: ignore[misc]` on the two classes that subclass HighwayEnv types. Values read
+from HighwayEnv are converted with `float()`/`int()` before they enter a schema.
+
+Consequences: Type checking does not cover calls into HighwayEnv. The schema validation
+of every `WorldState` and the integration tests compensate.
+
+## ADR-016: Telemetry and true state are aligned, one entry per control step
+
+Date: 2026-12-15. Status: Accepted.
+
+Context: The run loop produces states after each backend step and commands after each
+controller call. The telemetry and the trace must be joinable by step index.
+
+Decision: `run_scenario` records the true state, the observation and the command at
+every control step, including the final state. The command recorded with the final state
+was computed but not applied, because the run ended. A collision ends the run at the
+physics step where it happens, so the last step may be shorter than a control period.
+
+Consequences: Telemetry and trace always have the same length and step indices. Analyses
+must not treat the final command as applied.
+

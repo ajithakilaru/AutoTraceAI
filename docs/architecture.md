@@ -1,162 +1,237 @@
 # Architecture
 
-This document describes the target architecture. On 2026-12-15 only
-`autotrace_ai.config` is implemented; the other subpackages are placeholders that
-[roadmap.md](roadmap.md) fills in phase by phase.
+This document describes the target architecture. On 2026-12-15 the configuration
+module, the domain schemas, the interfaces and the HighwayEnv simulation backend exist
+(see [simulation.md](simulation.md)). The fault, recorder and safety interfaces have no
+implementation yet; [roadmap.md](roadmap.md) fills them in phase by phase. Field-level detail is in the
+[data dictionary](data_dictionary.md).
 
 ## Principles
 
-1. **Ground truth is walled off.** The simulator knows which fault was injected. The
-   diagnosis must not. The two kinds of data go to separate stores, and blind
-   components can reach only the observable one.
+1. **Ground truth is walled off.** The simulator knows the true state of the world and
+   which fault was injected. The diagnosis must know neither. Hidden data lives in its
+   own package, and blind components cannot import it.
 2. **Safety logic is deterministic.** Metrics, failure verdicts and counterfactual
    verdicts are plain functions of recorded data. No ML model and no LLM takes part.
 3. **Evidence before claims.** ML produces hypotheses. A hypothesis becomes a supported
    contributing factor only when a counterfactual simulation backs it.
-4. **Everything is reproducible.** A run is defined by its seed, configuration hash and
-   dependency versions.
+4. **Everything is reproducible.** A run is defined by its scenario hash, which covers
+   the seed, and by its dependency versions.
 5. **The LLM orchestrates and explains.** It chooses which tool to call next and writes
    the summary. It produces no numbers.
+6. **The simulator is replaceable.** One adapter knows the simulator. Everything else
+   works on simulator-independent schemas.
+
+## Three tiers of data
+
+| Tier | Contents | Package | Readers |
+|---|---|---|---|
+| Public | Scenario, telemetry (ego motion, perceived lead, commands), run metadata, failure signature | `schemas` | Everyone, including blind diagnosis |
+| True kinematics | True state of every vehicle per step; safety metric values | `ground_truth.reference` | Execution loop, safety oracle |
+| Fault labels | Fault type and parameters; experiment hash | `ground_truth.faults` | Fault injection, offline scoring |
+
+True kinematics carry no fault label, but they are hidden from the diagnosis all the
+same: comparing the true distance with the perceived distance would reveal an
+observation fault directly. The safety oracle needs them, because a biased observation
+must not be able to hide a real violation. What the oracle passes on to the blind side
+is the `FailureSignature`: which requirements failed and when, with context taken only
+from the ego's own measurements.
 
 ## Module responsibilities
 
 | Module | Responsibility | Phase |
 |---|---|---|
-| `config` | Validated configuration models, YAML loading, configuration hash. | 0 (done) |
-| `simulation` | Run scenarios on HighwayEnv; simulation-only controllers; run manifest. | 1 |
-| `telemetry` | Pydantic schemas and recorders for the observable and ground-truth channels. | 2 |
-| `storage` | Parquet writing and reading; DuckDB queries over runs. | 2 |
-| `safety` | Deterministic safety metrics and failure detection. | 3 |
-| `faults` | Fault models and injection. Ground-truth side only. | 4 |
-| `diagnosis` | Feature extraction and ML models over observable telemetry; ranked hypotheses. Separate evaluation entry point that may read ground truth. | 5 |
-| `counterfactual` | Build and run single-factor counterfactuals; deterministic verdict rule. | 6 |
-| `minimization` | Reduce a failing scenario to a minimal reproducer. | 7 |
-| `regression` | Emit a pytest test and scenario file from a minimized scenario. | 8 |
-| `agents` | LangGraph workflow and typed tools; deterministic fallback policy; reports. | 9 |
-| `dashboard` | Streamlit and Plotly views over stored results. | 10 |
+| `config` | Project settings, YAML loading. | 1 (done) |
+| `hashing` | Canonical JSON and SHA-256 for any model. | 2 (done) |
+| `schemas` | Public domain models, validation, JSON I/O, scenario hash. | 2 (done) |
+| `ground_truth` | Private models: fault configuration, experiment label, true state, safety results. | 2 (done) |
+| `interfaces` | Protocols between components: `blind` and `execution`. | 2 (done) |
+| `data_dictionary` | Generates `docs/data_dictionary.md` from the models. | 2 (done) |
+| `simulation` | HighwayEnv backend adapter, ideal observation processor, test controllers, run loop. | 3 (done) |
+| `cli` | `autotrace-ai simulate`. | 3 (done) |
+| `telemetry` | Recorder implementations. | 4 |
+| `storage` | Parquet writing and reading; DuckDB queries over runs. | 4 |
+| `safety` | Safety oracle and failure signatures. | 5 |
+| `faults` | Fault injector implementations and campaigns. | 6 |
+| `diagnosis` | Features and ML models over public data; ranked hypotheses. | 7 |
+| `counterfactual` | Single-factor counterfactuals; deterministic verdict rule. | 8 |
+| `minimization` | Reduce a failing scenario to a minimal reproducer. | 9 |
+| `regression` | Emit a pytest test and scenario file. | 10 |
+| `agents` | LangGraph workflow and typed tools; deterministic fallback policy; reports. | 11 |
+| `dashboard` | Streamlit and Plotly views over stored results. | 12 |
+
+## Interfaces
+
+All six are `typing.Protocol` classes, so an implementation needs the right methods and
+no base class.
+
+| Interface | Module | Input | Output |
+|---|---|---|---|
+| `SimulationBackend` | `interfaces.execution` | `ScenarioConfig`, then `ControllerAction` per step | `WorldState` |
+| `ObservationProcessor` | `interfaces.execution` | `WorldState` | fault-free `VehicleObservation` |
+| `FaultInjector` | `interfaces.execution` | `FaultConfig`; observation or action | perturbed observation or action |
+| `DrivingController` | `interfaces.blind` | `VehicleObservation` | `ControllerAction` |
+| `TelemetryRecorder` | `interfaces.execution` | `TelemetrySample` and `WorldState` per step | `SimulationResult` and `GroundTruthTrace` |
+| `SafetyMetricEvaluator` | `interfaces.execution` | result, trace, `SafetyRequirement` list | `SafetyMetricResult` per requirement |
+
+The controller sits on the blind side: it is handed the processed, possibly faulty
+observation and has no way to ask for true state.
 
 ## Component view
 
 ```mermaid
 flowchart TB
-    subgraph GT["Ground-truth side (hidden from diagnosis)"]
-        faults[faults]
-        gtstore[("ground-truth store<br/>Parquet")]
+    subgraph EXEC["Execution loop (sees ground truth)"]
+        backend["SimulationBackend<br/>HighwayEnv adapter, later CARLA"]
+        obs[ObservationProcessor]
+        inject[FaultInjector]
+        rec[TelemetryRecorder]
     end
 
-    subgraph EXEC["Execution"]
-        config[config]
-        simulation[simulation]
-        telemetry[telemetry]
+    ctrl["DrivingController<br/>(blind)"]
+
+    subgraph STORE["Stores"]
+        pub[("public<br/>SimulationResult")]
+        ref[("true kinematics<br/>GroundTruthTrace")]
+        lab[("fault label<br/>ExperimentGroundTruth")]
     end
 
-    subgraph BLIND["Blind side (observable data only)"]
-        obsstore[("observable store<br/>Parquet + DuckDB")]
-        safety[safety]
+    oracle["SafetyMetricEvaluator<br/>(deterministic oracle)"]
+    sig["FailureSignature"]
+
+    subgraph BLIND["Blind side (public data only)"]
         diagnosis[diagnosis]
         counterfactual[counterfactual]
         minimization[minimization]
         regression[regression]
         agents[agents]
-        dashboard[dashboard]
     end
 
-    evaluation["diagnosis evaluation<br/>(offline scoring)"]
+    scoring["offline scoring of diagnoses"]
 
-    config --> simulation
-    faults --> simulation
-    simulation --> telemetry
-    telemetry -->|observable channel| obsstore
-    telemetry -->|ground-truth channel| gtstore
+    backend -->|WorldState| obs
+    obs -->|ideal observation| inject
+    inject -->|observation| ctrl
+    ctrl -->|action| inject
+    inject -->|applied action| backend
+    backend --> rec
+    ctrl --> rec
+    rec --> pub
+    rec --> ref
+    inject -.->|configured from| lab
 
-    obsstore --> safety
-    obsstore --> diagnosis
-    safety --> diagnosis
+    pub --> oracle
+    ref --> oracle
+    oracle --> sig
+
+    pub --> diagnosis
+    sig --> diagnosis
     diagnosis --> counterfactual
-    counterfactual -->|re-run with one change| simulation
     counterfactual --> minimization
-    minimization -->|re-run reduced scenario| simulation
     minimization --> regression
-
-    agents -.->|typed tools| safety
     agents -.->|typed tools| diagnosis
     agents -.->|typed tools| counterfactual
     agents -.->|typed tools| minimization
     agents -.->|typed tools| regression
-    obsstore --> dashboard
 
-    diagnosis --> evaluation
-    gtstore --> evaluation
+    diagnosis --> scoring
+    lab --> scoring
 ```
 
-The only arrow leaving the ground-truth store goes to offline evaluation, which scores
-finished diagnoses and feeds nothing back into them.
+Counterfactual and minimization request new runs through the same execution loop. How a
+counterfactual intervenes on a suspected mechanism without reading the fault
+configuration is a design task of Phase 8.
 
-## Data flow
+## One control step
 
 ```mermaid
 sequenceDiagram
-    participant U as User or agent
-    participant S as simulation
-    participant T as telemetry
-    participant O as observable store
-    participant G as ground-truth store
-    participant M as safety
-    participant D as diagnosis
-    participant C as counterfactual
-    participant Z as minimization
-    participant R as regression
+    participant B as SimulationBackend
+    participant O as ObservationProcessor
+    participant F as FaultInjector
+    participant C as DrivingController
+    participant R as TelemetryRecorder
 
-    U->>S: run(scenario, seed, config)
-    S->>T: step records
-    T->>O: observable telemetry + run manifest
-    T->>G: true states, fault label and parameters
-    U->>M: evaluate(run)
-    M->>O: read
-    M-->>U: metrics, failure verdict
-    U->>D: diagnose(failed run)
-    D->>O: read
-    D-->>U: ranked hypotheses
-    loop for each hypothesis
-        U->>C: test(hypothesis)
-        C->>S: re-run with one factor changed, same seed
-        C->>M: evaluate(counterfactual run)
-        C-->>U: supported, not supported or inconclusive
-    end
-    U->>Z: minimize(failing scenario)
-    Z->>S: re-run candidates within budget
-    Z-->>U: minimal reproducer
-    U->>R: generate(minimal reproducer)
-    R-->>U: pytest test + scenario file
+    B->>O: WorldState (true)
+    O->>F: ideal VehicleObservation
+    F->>C: VehicleObservation (possibly faulty)
+    C->>F: ControllerAction (commanded)
+    F->>B: ControllerAction (possibly delayed)
+    Note over R: public: ego motion, observation, command
+    Note over R: private: WorldState
+    B->>R: WorldState
+    C->>R: TelemetrySample
 ```
+
+After the run, the recorder returns a `SimulationResult` and a `GroundTruthTrace`. The
+oracle turns them into `SafetyMetricResult` values and, for a failed run, a `FailureSignature`.
 
 ## Data stores
 
-Planned layout under `data/` (git-ignored):
+Planned layout under `data/` (git-ignored), from Phase 4:
 
 ```
 data/runs/<run_id>/
-    manifest.json         seed, config hash, dependency versions, schema version
-    observable.parquet    readable by every component
-    ground_truth.parquet  readable by simulation, faults and offline evaluation only
-    metrics.parquet       output of the safety package
+    result.parquet         public: SimulationResult
+    signature.json         public: FailureSignature, if the run failed
+    reference.parquet      private: GroundTruthTrace and SafetyMetricResult
+    label.json             private: ExperimentGroundTruth
 ```
-
-Keeping ground truth in its own file makes the boundary checkable: a blind component
-that opens `ground_truth.parquet` is a bug that a test can catch.
 
 ## Dependency rules
 
-- `config` depends on no other subpackage.
-- `safety` depends only on `config`, `telemetry` and `storage`.
-- `diagnosis`, `counterfactual`, `minimization`, `regression`, `agents` and `dashboard`
-  must not import `faults` and must not read the ground-truth store.
-- `counterfactual` and `minimization` change a scenario through the public scenario
-  configuration, never by reaching into fault internals.
+- `config` and `hashing` depend on no other subpackage.
+- `schemas` depends only on `hashing`.
+- `ground_truth` depends on `schemas` and `hashing`. The reverse is forbidden.
+- `schemas`, `interfaces.blind`, `simulation.controllers`, `diagnosis`, `counterfactual`, `minimization`,
+  `regression`, `agents` and `dashboard` must not import `ground_truth` or `faults`.
 - `agents` calls other subpackages through typed tool functions only.
 
-These rules will be enforced by an automated import check when the first blind
-component is added (Phase 5 at the latest; see ADR-004 in [decisions.md](decisions.md)).
+`tests/test_boundary.py` enforces the fourth rule in two ways: it parses the imports of
+every file in those packages, and it checks in a fresh interpreter that importing the
+public packages does not load `ground_truth`.
+
+## Adding CARLA
+
+The diagnosis engine is insulated from the simulator by the `SimulationBackend`
+interface and the schemas around it. Supporting CARLA means writing one new class:
+
+| Step | What the CARLA adapter does | What stays unchanged |
+|---|---|---|
+| `reset(scenario)` | Connects to the CARLA server, sets synchronous mode with `fixed_delta_seconds = time_step_s`, seeds the traffic manager, picks a straight multi-lane road section, spawns the ego and the actors at the positions, lanes and speeds of the `ScenarioConfig`, and schedules the scripted events. | `ScenarioConfig` and its hash |
+| `step(action)` | Converts `acceleration_mps2` and `steering_angle_rad` to throttle, brake and steer, ticks the world for one control period, and reads back actor transforms and velocities. | `ControllerAction` |
+| Return value | Projects CARLA's world coordinates onto the road to fill `WorldState`: position along the road, lateral offset, lane index, speed, acceleration, collision flag from a collision sensor. | `WorldState` |
+
+Everything after the backend consumes only `WorldState` and the public schemas, so
+none of it changes:
+
+- The `ObservationProcessor`, `FaultInjector`, `DrivingController` and
+  `TelemetryRecorder` receive the same types as with HighwayEnv.
+- The safety oracle reads `GroundTruthTrace`, which has the same shape.
+- The diagnosis engine reads `SimulationResult` and `FailureSignature`. These contain
+  no simulator type and no simulator-specific unit or frame. The only trace of the
+  backend is the `backend_name` and `backend_version` strings in the metadata.
+- Counterfactuals, minimization and regression tests operate on `ScenarioConfig`, which
+  the CARLA adapter accepts as is.
+
+What the interface does not hide, and what a CARLA backend would have to deal with:
+
+- **Different dynamics.** CARLA has a full vehicle model. The same scenario and
+  controller will produce different trajectories and possibly different failures, so
+  results are comparable within one backend only. ML models trained on HighwayEnv data
+  should be retrained or at least re-evaluated.
+- **Command mapping.** Turning an acceleration command into throttle and brake needs a
+  small low-level controller inside the adapter, and its lag is part of the backend's behaviour.
+- **Road geometry.** The schemas assume a straight, flat, multi-lane road. CARLA maps
+  with curves would need a road-aligned projection, which the lane and position fields
+  can hold, but junctions cannot be expressed.
+- **Observation richness.** The current `VehicleObservation` is an object-level summary
+  of the lead vehicle. Camera or lidar faults would need new observation models and a
+  schema version increase.
+- **Determinism.** CARLA is repeatable only in synchronous mode with fixed seeds, and
+  not always bit-for-bit.
+
+This path is designed but not built or tested; see the roadmap.
 
 ## Finding lifecycle
 

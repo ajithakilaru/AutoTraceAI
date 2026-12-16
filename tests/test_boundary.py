@@ -17,6 +17,7 @@ PACKAGE_DIR = REPO_ROOT / "src" / "autotrace_ai"
 BLIND_PATHS = [
     "schemas",
     "interfaces/blind.py",
+    "simulation/controllers.py",
     "diagnosis",
     "counterfactual",
     "minimization",
@@ -103,3 +104,13 @@ def test_data_dictionary_covers_every_model() -> None:
     text = data_dictionary.render()
     for model in ALL_MODELS:
         assert f"### {model.__name__}\n" in text
+
+
+def test_only_the_backend_module_imports_the_simulator() -> None:
+    allowed = PACKAGE_DIR / "simulation" / "highway_env_backend.py"
+    simulator_modules = ("highway_env", "gymnasium", "pygame")
+    for path in sorted(PACKAGE_DIR.rglob("*.py")):
+        if path == allowed:
+            continue
+        for module, _ in _imported_modules(path):
+            assert not module.startswith(simulator_modules), f"{path} imports {module}"

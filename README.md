@@ -7,10 +7,10 @@ patterns with machine learning, tests candidate failure mechanisms by counterfac
 re-simulation, shrinks failing scenarios to minimal reproducers and turns them into
 regression tests.
 
-> **Status: Phase 0 (foundation).** The repository contains the project skeleton,
-> configuration handling, tooling and design documents. Simulation, ML, the agent
-> workflow and the dashboard are not implemented yet, and there are no benchmark
-> results. See the [roadmap](docs/roadmap.md).
+> **Status: Phase 3 of 14 complete.** The repository contains the project foundation,
+> the validated data schemas, the component interfaces and a HighwayEnv simulation
+> backend. Fault injection, safety metrics, ML, the agent workflow and the dashboard are
+> not implemented, and there are no benchmark results. See the [roadmap](docs/roadmap.md).
 
 > **Simulation only.** The controllers in this project exist to produce interesting
 > failures in a simulator. They are not production driving software and must not be
@@ -32,6 +32,33 @@ A diagnosis is only a hypothesis until a counterfactual simulation supports it. 
 diagnosis stage never sees which fault was injected; that label is kept in a separate
 ground-truth store and is used only to score the diagnosis afterwards.
 
+## What exists today
+
+- **Scenario schemas** for emergency braking, cut-in and stop-and-go, with validation of
+  units, physical ranges, timing and actor references. Examples: [configs/scenarios](configs/scenarios).
+- **Fault schemas** for nominal operation, braking response delay, distance observation
+  bias and relative velocity observation delay. Examples: [configs/faults](configs/faults).
+- **Deterministic scenario hashing**, independent of key order and operating system.
+- **Six component interfaces**, including a simulator-independent `SimulationBackend`,
+  so a second simulator such as CARLA can be added without touching the diagnosis.
+- **An enforced boundary** between public data and hidden ground truth.
+- **A HighwayEnv simulation backend** with fixed physics and control rates, scripted
+  traffic, headless execution and optional rendering, plus simulation-only test
+  controllers and an `autotrace-ai simulate` command. See [docs/simulation.md](docs/simulation.md).
+
+```bash
+uv run autotrace-ai simulate configs/scenarios/emergency_braking.json
+uv run autotrace-ai simulate configs/scenarios/cut_in.json --gif data/demo/cut_in.gif
+```
+
+```python
+from pathlib import Path
+from autotrace_ai.schemas import load_scenario
+
+scenario = load_scenario(Path("configs/scenarios/emergency_braking.json"))
+print(scenario.scenario_type, scenario.scenario_hash())
+```
+
 ## Getting started
 
 Requires [uv](https://docs.astral.sh/uv/). uv installs Python 3.11 itself if needed.
@@ -42,13 +69,15 @@ uv run pytest           # tests
 uv run ruff check .     # lint
 uv run ruff format .    # format
 uv run mypy             # type check
+uv run python -m autotrace_ai.data_dictionary   # regenerate docs/data_dictionary.md
 ```
 
 ## Repository layout
 
 ```
-configs/            YAML configuration (default.yaml)
-docs/               requirements, architecture, roadmap, limitations, decisions
+configs/            project settings, example scenarios and faults
+docs/               requirements, architecture, simulation, roadmap, limitations, decisions
+examples/           runnable examples
 src/autotrace_ai/   the package, one subpackage per responsibility
 tests/              pytest suite
 ```
@@ -56,15 +85,17 @@ tests/              pytest suite
 ## Documentation
 
 - [Requirements](docs/requirements.md): numbered requirements with acceptance criteria
-- [Architecture](docs/architecture.md): modules, diagrams and data flow
+- [Architecture](docs/architecture.md): modules, interfaces, diagrams and the CARLA path
+- [Data dictionary](docs/data_dictionary.md): every schema field with unit and range
+- [Simulation](docs/simulation.md): HighwayEnv backend, timing, model limits, demo commands
 - [Roadmap](docs/roadmap.md): development phases and their status
 - [Limitations](docs/limitations.md): simulation assumptions and research limits
 - [Decisions](docs/decisions.md): architecture decision records
 
 ## Technology
 
-Python 3.11, uv, Pydantic, Pytest, Ruff and mypy today. Planned, phase by phase:
-HighwayEnv and Gymnasium, NumPy, Pandas, SciPy, DuckDB and Parquet, scikit-learn,
+Python 3.11, uv, Pydantic, HighwayEnv, Gymnasium, NumPy, Pillow, Pytest, Ruff and mypy
+today. Planned, phase by phase: Pandas, SciPy, DuckDB and Parquet, scikit-learn,
 LangGraph, Streamlit and Plotly, with PyTorch as an optional research extension.
 
 ## License
