@@ -4,12 +4,12 @@ Every run is identified by the hash of the configuration that produced it, so th
 hash must be identical for identical settings on every operating system.
 """
 
-import hashlib
-import json
 from pathlib import Path
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
+
+from autotrace_ai.hashing import model_hash
 
 
 class _StrictModel(BaseModel):
@@ -67,7 +67,4 @@ def config_hash(config: AutoTraceConfig) -> str:
     The digest depends only on the configuration values, not on key order in the
     source file or on the operating system.
     """
-    canonical = json.dumps(
-        config.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=True
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return model_hash(config)

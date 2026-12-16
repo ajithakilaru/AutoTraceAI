@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "name": "cut_in_highway",
+  "description": "A slower vehicle from the left lane cuts in ahead of the ego and then slows further.",
+  "scenario_type": "cut_in",
+  "lane_count": 2,
+  "lane_width_m": 3.5,
+  "ego": {
+    "initial_position_m": 10.0,
+    "initial_lane_index": 0,
+    "initial_speed_mps": 25.0
+  },
+  "actors": [
+    {
+      "actor_id": "cut_in_vehicle",
+      "vehicle": {
+        "initial_position_m": 55.0,
+        "initial_lane_index": 1,
+        "initial_speed_mps": 22.0
+      }
+    }
+  ],
+  "events": [
+    {
+      "event_type": "lane_change",
+      "actor_id": "cut_in_vehicle",
+      "start_time_s": 4.0,
+      "target_lane_index": 0,
+      "duration_s": 3.0
+    },
+    {
+      "event_type": "speed_change",
+      "actor_id": "cut_in_vehicle",
+      "start_time_s": 8.0,
+      "target_speed_mps": 18.0,
+      "acceleration_mps2": 2.0
+    }
+  ],
+  "simulation": {
+    "duration_s": 20.0,
+    "time_step_s": 0.05,
+    "control_period_s": 0.1,
+    "seed": 42
+  },
+  "controller": {
+    "controller_type": "adaptive_cruise",
+    "desired_speed_mps": 25.0,
+    "time_headway_s": 1.8,
+    "standstill_distance_m": 4.0,
+    "speed_gain_per_s": 0.4,
+    "gap_gain_per_s2": 0.25,
+    "relative_speed_gain_per_s": 0.6,
+    "max_acceleration_mps2": 2.0,
+    "max_deceleration_mps2": 8.0
+  },
+  "safety_requirements": [
+    {
+      "requirement_id": "SR-001",
+      "description": "The ego shall not collide with any vehicle.",
+      "metric": "no_collision"
+    },
+    {
+      "requirement_id": "SR-002",
+      "description": "Time-to-collision shall stay at or above 1.5 s.",
+      "metric": "min_time_to_collision",
+      "threshold": 1.5,
+      "unit": "s"
+    },
+    {
+      "requirement_id": "SR-004",
+      "description": "Time headway shall stay at or above 0.6 s.",
+      "metric": "min_time_headway",
+      "threshold": 0.6,
+      "unit": "s"
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "name": "emergency_braking_highway",
+  "description": "The lead vehicle brakes to a standstill at 8 m/s² while the ego follows at 30 m/s.",
+  "scenario_type": "emergency_braking",
+  "lane_count": 2,
+  "lane_width_m": 3.5,
+  "ego": {
+    "initial_position_m": 10.0,
+    "initial_lane_index": 0,
+    "initial_speed_mps": 30.0
+  },
+  "actors": [
+    {
+      "actor_id": "lead",
+      "vehicle": {
+        "initial_position_m": 70.0,
+        "initial_lane_index": 0,
+        "initial_speed_mps": 30.0
+      }
+    }
+  ],
+  "events": [
+    {
+      "event_type": "speed_change",
+      "actor_id": "lead",
+      "start_time_s": 5.0,
+      "target_speed_mps": 0.0,
+      "acceleration_mps2": 8.0
+    }
+  ],
+  "simulation": {
+    "duration_s": 20.0,
+    "time_step_s": 0.05,
+    "control_period_s": 0.1,
+    "seed": 42
+  },
+  "controller": {
+    "controller_type": "adaptive_cruise",
+    "desired_speed_mps": 30.0,
+    "time_headway_s": 1.8,
+    "standstill_distance_m": 4.0,
+    "speed_gain_per_s": 0.4,
+    "gap_gain_per_s2": 0.25,
+    "relative_speed_gain_per_s": 0.6,
+    "max_acceleration_mps2": 2.0,
+    "max_deceleration_mps2": 8.0
+  },
+  "safety_requirements": [
+    {
+      "requirement_id": "SR-001",
+      "description": "The ego shall not collide with any vehicle.",
+      "metric": "no_collision"
+    },
+    {
+      "requirement_id": "SR-002",
+      "description": "Time-to-collision shall stay at or above 1.5 s.",
+      "metric": "min_time_to_collision",
+      "threshold": 1.5,
+      "unit": "s"
+    },
+    {
+      "requirement_id": "SR-003",
+      "description": "The gap to the lead vehicle shall stay at or above 2 m.",
+      "metric": "min_distance",
+      "threshold": 2.0,
+      "unit": "m"
+    }
+  ]
+}
