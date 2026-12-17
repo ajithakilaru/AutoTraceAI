@@ -195,7 +195,7 @@ Exit criteria:
 - fault information is absent from the public telemetry;
 - every sample configuration's observed outcome is checked.
 
-Met: 614 tests pass locally on Windows; CI not yet run for this phase.
+Met: 614 tests pass locally on Windows and in CI on Ubuntu and Windows.
 
 Not done in this phase, by instruction or by design:
 
