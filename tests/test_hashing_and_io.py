@@ -31,9 +31,9 @@ from tests.test_run_schemas import make_metadata, make_sample, make_world
 # Golden values. They change only when the schema or an example file changes; update
 # them deliberately, because every stored run hash changes at the same moment.
 GOLDEN_SCENARIO_HASHES = {
-    "emergency_braking": "6731e65936090a2bedf4ea5f350c9509abad7977ee8596119c879ede7848b689",
-    "cut_in": "accc0dca76ccbbae57e6317f4567de0cbd2e591b2dbf737b27448632643a6d22",
-    "stop_and_go": "27e28b24221c091983d8b6182ef1458b4f2226ea40636724cc565efdf2e6d4a7",
+    "emergency_braking": "48d0cb9c4ce096a498e59720e07c19a3431d29e5d4d3b27503b9db887839f9f6",
+    "cut_in": "ceaf8189a0393999460e4514f2072da90f835f49be5ce3280fd26c4bbda348a5",
+    "stop_and_go": "552baf8210fa296d4b54f12c662b7eac79aa60eb8d4a3e000a549dde7ed35dfd",
 }
 
 
@@ -89,7 +89,9 @@ def test_hash_treats_negative_zero_as_zero() -> None:
         (("simulation", "seed"), 43),
         (("ego", "initial_speed_mps"), 29.9),
         (("events", 0, "start_time_s"), 5.1),
-        (("controller", "time_headway_s"), 1.7),
+        (("controller", "parameters", "time_headway_s"), 1.7),
+        (("controller", "parameters", "name"), "v2_other"),
+        (("controller", "parameters", "aeb_enabled"), False),
         (("safety_requirements", 1, "threshold"), 1.6),
         (("lane_width_m",), 3.6),
     ],

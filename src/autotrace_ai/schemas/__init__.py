@@ -12,6 +12,7 @@ from autotrace_ai.schemas.safety import SafetyMetric, SafetyRequirement, Unit
 from autotrace_ai.schemas.scenario import (
     AnyScenarioEvent,
     ControllerConfig,
+    ControllerParameters,
     LaneChangeEvent,
     ScenarioConfig,
     ScenarioEvent,
@@ -23,6 +24,8 @@ from autotrace_ai.schemas.scenario import (
 )
 from autotrace_ai.schemas.telemetry import (
     ControllerAction,
+    ControllerState,
+    ControllerStatus,
     EgoState,
     ExperimentMetadata,
     SimulationResult,
@@ -37,6 +40,9 @@ __all__ = [
     "AnyScenarioEvent",
     "ControllerAction",
     "ControllerConfig",
+    "ControllerParameters",
+    "ControllerState",
+    "ControllerStatus",
     "EgoState",
     "ExperimentMetadata",
     "FailureMode",

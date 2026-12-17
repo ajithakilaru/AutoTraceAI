@@ -66,7 +66,11 @@ FIELD_ERRORS: list[tuple[str, tuple[str | int, ...], Any]] = [
     ("emergency_braking", ("ego", "initial_position_m"), -5.0),
     ("emergency_braking", ("lane_width_m",), 1.0),
     ("emergency_braking", ("lane_count",), 0),
-    ("emergency_braking", ("controller", "time_headway_s"), 0.1),
+    ("emergency_braking", ("controller", "parameters", "time_headway_s"), 0.1),
+    ("emergency_braking", ("controller", "parameters", "max_jerk_mps3"), 0.0),
+    ("emergency_braking", ("controller", "parameters", "aeb_ttc_threshold_s"), -1.0),
+    ("emergency_braking", ("controller", "parameters", "name"), "V1 Clean"),
+    ("emergency_braking", ("controller", "controller_type"), "adaptive_cruise"),
     ("emergency_braking", ("controller", "desired_speed_mps"), 0.0),
     ("emergency_braking", ("events", 0, "acceleration_mps2"), 0.0),
     ("emergency_braking", ("events", 0, "acceleration_mps2"), -8.0),
@@ -221,15 +225,15 @@ def test_vehicles_side_by_side_in_different_lanes_are_allowed() -> None:
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     [
-        ("desired_speed_mps", 60.0, "desired_speed_mps exceeds the ego max_speed_mps"),
-        ("max_acceleration_mps2", 4.0, "max_acceleration_mps2 exceeds the ego limit"),
-        ("max_deceleration_mps2", 10.0, "max_deceleration_mps2 exceeds the ego limit"),
+        (("desired_speed_mps",), 60.0, "desired_speed_mps exceeds the ego max_speed_mps"),
+        (("parameters", "max_acceleration_mps2"), 4.0, "max_acceleration_mps2 exceeds the ego"),
+        (("parameters", "aeb_deceleration_mps2"), 10.0, "aeb_deceleration_mps2 exceeds the ego"),
     ],
 )
 def test_controller_beyond_vehicle_limits_is_rejected(
-    field: str, value: float, message: str
+    field: tuple[str, ...], value: float, message: str
 ) -> None:
-    data = set_path(scenario_dict("emergency_braking"), ("controller", field), value)
+    data = set_path(scenario_dict("emergency_braking"), ("controller", *field), value)
     _expect_error(data, message)
 
 

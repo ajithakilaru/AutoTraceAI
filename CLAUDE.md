@@ -18,6 +18,8 @@ uv run ruff format .       # format (use --check to verify only)
 uv run mypy                # strict type check of src and tests
 uv run python -m autotrace_ai.data_dictionary   # regenerate docs/data_dictionary.md
 uv run autotrace-ai simulate configs/scenarios/cut_in.json   # headless run
+uv run autotrace-ai simulate configs/scenarios/cut_in.json --plot data/plots/cut_in.png
+uv run python -m tests.golden_runs   # regenerate golden run digests (deliberately only)
 uv add <pkg>               # add a runtime dependency
 uv add --dev <pkg>         # add a development dependency
 ```
@@ -33,10 +35,12 @@ never hard-code path separators.
 - `src/autotrace_ai/schemas/`: public domain models. `src/autotrace_ai/ground_truth/`:
   hidden models (fault configuration, true state). `src/autotrace_ai/interfaces/`:
   Protocols between components.
-- `configs/`: project settings (YAML) and example scenarios and faults (JSON).
+- `configs/`: project settings (YAML) and example scenarios, controller tunings and
+  faults (JSON). Every example scenario embeds `configs/controllers/v1_clean.json`; a
+  test checks they agree.
 - `tests/`: pytest suite.
-- `docs/`: requirements, architecture, simulation, roadmap, limitations, decisions, data
-  dictionary.
+- `docs/`: requirements, architecture, simulation, controllers, roadmap, limitations,
+  decisions, data dictionary.
 - `examples/`: runnable examples, checked by mypy and run by a test.
 - `data/`: run outputs. Git-ignored; never commit it.
 
@@ -58,6 +62,9 @@ never hard-code path separators.
   (`_s`, `_m`, `_mps`, `_mps2`, `_rad`); a test enforces this.
 - Every schema field has a description. After changing a schema, regenerate the data
   dictionary. If a golden scenario hash changes, update it deliberately and say so.
+- The same holds for `tests/golden/simulation_runs.json`: if a change alters simulated
+  behaviour, find out why, then regenerate it and say so. Never loosen the exact
+  comparison into a tolerance.
 - Components talk through the Protocols in `autotrace_ai.interfaces`. No simulator
   type or simulator-specific unit may appear in a schema or an interface.
 
@@ -73,10 +80,10 @@ never hard-code path separators.
 - Separate simulation ground truth from diagnostic and ML inputs, in code and in storage.
 - Never expose injected fault labels or hidden fault configurations to blind diagnosis
   algorithms. Ground truth is used only to score a diagnosis after it has been made.
-- Code in `schemas`, `interfaces/blind.py`, `simulation/controllers.py`, `diagnosis`, `counterfactual`,
-  `minimization`, `regression`, `agents` and `dashboard` must not import
-  `autotrace_ai.ground_truth` or `autotrace_ai.faults`, and must use absolute imports.
-  `tests/test_boundary.py` enforces this; do not weaken that test.
+- Code in `schemas`, `interfaces/blind.py`, `simulation/controllers.py`, `control`,
+  `diagnosis`, `counterfactual`, `minimization`, `regression`, `agents` and `dashboard`
+  must not import `autotrace_ai.ground_truth` or `autotrace_ai.faults`, and must use
+  absolute imports. `tests/test_boundary.py` enforces this; do not weaken that test.
 - True distances and speeds are hidden too, not only fault labels. The blind side
   learns about a failure through `FailureSignature` only.
 
@@ -105,6 +112,9 @@ never hard-code path separators.
 - Within `src/`, only `simulation/highway_env_backend.py` may import HighwayEnv
   (`tests/test_boundary.py` checks this). Changes to HighwayEnv's
   default behaviour are listed in `docs/simulation.md`; keep that list current.
+- HighwayEnv is pinned below the next minor release. Raise the pin only by following
+  "Upgrading HighwayEnv" in `docs/simulation.md`. When the adapter starts using another
+  HighwayEnv internal, add it to `tests/test_highway_env_contract.py`.
 - Runs are headless by default. Never set `SDL_VIDEODRIVER=dummy`: HighwayEnv then
   renders blank images.
 

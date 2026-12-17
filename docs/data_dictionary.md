@@ -16,6 +16,7 @@ All quantities are in SI units. The unit is part of the field name:
 | `_m` | m | position, distance, length |
 | `_mps` | m/s | speed |
 | `_mps2` | m/s² | acceleration |
+| `_mps3` | m/s³ | jerk (rate of change of acceleration) |
 | `_rad` | rad | angle |
 | `_per_s` | 1/s | controller gain |
 | `_per_s2` | 1/s² | controller gain |
@@ -65,7 +66,7 @@ configuration and is private.
 
 `autotrace_ai.schemas.io` reads and writes every model as UTF-8 JSON
 (`load_json`, `save_json`, `from_json`, `to_json`, `load_scenario`). Example files
-are in `configs/scenarios/` and `configs/faults/`.
+are in `configs/scenarios/`, `configs/controllers/` and `configs/faults/`.
 
 ### Cross-field validation
 
@@ -81,7 +82,8 @@ Beyond the per-field ranges in the tables, these rules are checked:
   - actor and requirement identifiers are unique;
   - every vehicle starts in an existing lane and is narrower than the lane;
   - vehicles in the same lane do not overlap at the start;
-  - controller limits do not exceed the ego vehicle's limits;
+  - the controller set speed, acceleration limit and AEB deceleration do not exceed
+    the ego vehicle's limits;
   - every event refers to an existing actor and starts before the scenario ends;
   - an actor has no two events of the same kind at the same time;
   - a speed change alters the speed, stays within the actor's maximum speed and does
@@ -91,6 +93,8 @@ Beyond the per-field ranges in the tables, these rules are checked:
   - `emergency_braking` has a vehicle ahead in the ego lane braking at 4 m/s² or more;
   - `cut_in` has an actor changing into the ego lane;
   - `stop_and_go` has a vehicle ahead in the ego lane that slows down and speeds up.
+- **ControllerParameters**: the AEB deceleration is at least the ACC deceleration
+  limit, and the standstill hold deceleration is at most the ACC limit.
 - **VehicleObservation**: lead distance and relative speed are present exactly when a
   lead is detected.
 - **SimulationResult** and **GroundTruthTrace**: step indices are consecutive from 0
@@ -196,19 +200,38 @@ Timing and seed of a simulation run.
 
 ### ControllerConfig
 
-Parameters of the simulation-only adaptive cruise controller.
+The controller under test in a scenario: its set speed and its tuning.
 
 | Field | Type | Unit | Constraints | Default | Description |
 |---|---|---|---|---|---|
-| `controller_type` | "adaptive_cruise" | - | - | `"adaptive_cruise"` | Controller family. |
-| `desired_speed_mps` | float | m/s | > 0, ≤ 70 | required | Cruise speed when no lead vehicle constrains the ego. |
+| `controller_type` | "acc_aeb" | - | - | `"acc_aeb"` | Controller family: adaptive cruise with AEB. |
+| `desired_speed_mps` | float | m/s | > 0, ≤ 70 | required | Set speed: cruise speed when no lead vehicle constrains the ego. |
+| `parameters` | ControllerParameters | - | - | required | Tuning of the controller. |
+
+### ControllerParameters
+
+A named tuning of the simulation-only ACC/AEB controller, such as ``v1_clean``.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `name` | string | - | matches `^[a-z][a-z0-9_]{0,31}$` | required | Name of this tuning, for example 'v1_clean'. Part of the scenario hash. |
 | `time_headway_s` | float | s | ≥ 0.5, ≤ 5 | required | Desired time gap to the lead. |
 | `standstill_distance_m` | float | m | ≥ 1, ≤ 10 | required | Desired bumper-to-bumper gap at standstill. |
 | `speed_gain_per_s` | float | 1/s | > 0, ≤ 5 | required | Gain on the cruise speed error. |
 | `gap_gain_per_s2` | float | 1/s² | > 0, ≤ 5 | required | Gain on the gap error. |
 | `relative_speed_gain_per_s` | float | 1/s | ≥ 0, ≤ 5 | required | Gain on the relative speed to the lead. |
-| `max_acceleration_mps2` | float | m/s² | > 0, ≤ 6 | required | Largest acceleration the controller may command. |
-| `max_deceleration_mps2` | float | m/s² | > 0, ≤ 12 | required | Largest deceleration the controller may command, a magnitude. |
+| `max_acceleration_mps2` | float | m/s² | > 0, ≤ 6 | required | Largest acceleration the ACC may command. |
+| `max_deceleration_mps2` | float | m/s² | > 0, ≤ 12 | required | Largest deceleration the ACC may command, a magnitude. |
+| `max_jerk_mps3` | float | m/s³ | > 0, ≤ 50 | required | Largest change of the command per second, in both directions. Not applied while emergency braking is active. |
+| `standstill_speed_mps` | float | m/s | > 0, ≤ 1 | required | Speed at or below which the ego counts as stopped. |
+| `standstill_hold_deceleration_mps2` | float | m/s² | > 0, ≤ 5 | required | Brake command that holds the stopped ego, a magnitude. |
+| `drive_off_acceleration_mps2` | float | m/s² | > 0, ≤ 2 | required | Smallest ACC request that ends a standstill and drives off. |
+| `aeb_enabled` | bool | - | - | `true` | Whether the AEB supervisor runs. |
+| `aeb_ttc_threshold_s` | float | s | > 0, ≤ 10 | required | AEB triggers when the perceived time-to-collision is at or below this. |
+| `aeb_trigger_deceleration_mps2` | float | m/s² | > 0, ≤ 12 | required | AEB triggers when the deceleration needed to stop the closing before the distance margin is used up reaches this, a magnitude. |
+| `aeb_deceleration_mps2` | float | m/s² | > 0, ≤ 12 | required | Brake command while AEB is active, a magnitude. |
+| `aeb_min_closing_speed_mps` | float | m/s | > 0, ≤ 10 | required | AEB considers a lead only if it closes faster than this. |
+| `aeb_distance_margin_m` | float | m | ≥ 0, ≤ 10 | required | Gap the AEB tries to keep when computing needed deceleration. |
 
 ### SafetyRequirement
 
@@ -242,6 +265,19 @@ The command issued by the controller, before any actuation fault.
 | `acceleration_mps2` | float | m/s² | ≥ -12, ≤ 6 | required | Commanded acceleration; negative to brake. |
 | `steering_angle_rad` | float | rad | ≥ -0.7, ≤ 0.7 | `0.0` | Commanded front-wheel angle; positive is left. |
 
+### ControllerStatus
+
+Internal state the controller reports with each command, as an on-board log would.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `state` | ControllerState | - | - | required | State after this step's transition. |
+| `acc_request_mps2` | float | m/s² | ≥ -12, ≤ 6 | required | Adaptive cruise request, within the ACC's own acceleration limits. |
+| `requested_acceleration_mps2` | float | m/s² | ≥ -12, ≤ 6 | required | Request after arbitration (AEB, standstill hold or ACC), before the jerk limit. |
+| `aeb_active` | bool | - | - | required | Whether emergency braking is commanded at this step. |
+| `perceived_ttc_s` | float or null | s | ≥ 0 | `null` | Time-to-collision computed from the observation. Null when no lead is detected or the lead is not closing faster than the AEB minimum closing speed. |
+| `estimated_lead_acceleration_mps2` | float or null | m/s² | - | `null` | Lead acceleration estimated from consecutive observations; negative while braking. Null when no lead is detected. Unbounded, because a perception error can produce any value. |
+
 ### EgoState
 
 Motion of the vehicle under test, as measured by its own odometry.
@@ -263,7 +299,8 @@ Everything recorded on the public channel at one control step.
 | `time_s` | float | s | ≥ 0, ≤ 300 | required | Simulation time of the sample. |
 | `ego` | EgoState | - | - | required | Measured ego motion. |
 | `observation` | VehicleObservation | - | - | required | Observation given to the controller. |
-| `action` | ControllerAction | - | - | required | Command returned by the controller. |
+| `action` | ControllerAction | - | - | required | Final command returned by the controller, after arbitration and limits. |
+| `controller_status` | ControllerStatus or null | - | - | `null` | Controller state and intermediate requests. Null for controllers that report none. |
 
 ### ExperimentMetadata
 
@@ -421,6 +458,12 @@ Values: `m`, `s`
 Why a run ended.
 
 Values: `completed`, `collision`
+
+### ControllerState
+
+Operating state of the ACC/AEB controller.
+
+Values: `free_driving`, `following`, `emergency_braking`, `stopped`
 
 ### FailureMode
 

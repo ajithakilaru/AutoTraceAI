@@ -4,7 +4,7 @@ One iteration, at control step ``k``::
 
     observation_k = processor.observe(world_k)
     action_k      = controller.act(observation_k)
-    record (world_k, observation_k, action_k)
+    record (world_k, observation_k, action_k, controller.status())
     stop if world_k is a collision or the scenario duration is reached
     world_{k+1}   = backend.step(action_k)
 
@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from autotrace_ai.ground_truth.reference import GroundTruthTrace, WorldState
+from autotrace_ai.hashing import model_hash
 from autotrace_ai.interfaces.blind import DrivingController
 from autotrace_ai.interfaces.execution import ObservationProcessor, SimulationBackend
 from autotrace_ai.schemas.scenario import ScenarioConfig
@@ -43,6 +44,20 @@ class RunOutcome:
     def final_state(self) -> WorldState:
         """The true state at the end of the run."""
         return self.trace.samples[-1]
+
+    @property
+    def trace_digest(self) -> str:
+        """SHA-256 of the true-state trace, independent of the run identifier.
+
+        Floats are serialised exactly (shortest round-trip form), so two runs have the
+        same digest only if every recorded position, speed, acceleration, heading and
+        collision flag is bit-identical. Used to check reproducibility across machines.
+        """
+        return model_hash(self.trace, exclude={"run_id"})
+
+    def step_digests(self) -> tuple[str, ...]:
+        """SHA-256 of each recorded true state, to locate the first step where runs differ."""
+        return tuple(model_hash(state) for state in self.trace.samples)
 
 
 def run_scenario(
@@ -98,6 +113,7 @@ def run_scenario(
                 ),
                 observation=observation,
                 action=action,
+                controller_status=controller.status(),
             )
         )
         if world.collision:

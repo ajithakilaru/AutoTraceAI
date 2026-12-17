@@ -6,11 +6,12 @@ in every phase.
 
 ## Project status
 
-- On 2026-12-15 scenarios can be simulated in HighwayEnv with simulation-only test
-  controllers. Faults cannot be injected yet and no safety metrics are computed.
-- The example scenarios have been run nominally: the simple ACC test controller
-  completed all three without a collision, and a constant-speed ego collided in all
-  three. The fault magnitudes in `configs/faults/` have not been run.
+- On 2026-12-17 scenarios can be simulated in HighwayEnv with the simulation-only
+  ACC/AEB controller. Faults cannot be injected yet and no safety metrics are computed.
+- The example scenarios have been run nominally with the v1_clean tuning: all three
+  completed without a collision and with a true gap of at least 4.96 m; a
+  constant-speed ego collided in all three. The fault magnitudes in `configs/faults/`
+  have not been run.
 
 ## Simulation assumptions
 
@@ -72,6 +73,16 @@ in every phase.
   must not be used on a vehicle.
 - A failure found here is a failure of these controllers in this simulator. It says
   nothing about any real driving system.
+- The ACC/AEB controller was developed independently from textbook control laws and
+  makes no claim to satisfy ISO 26262, ISO 15622, ISO 22839, UN R152 or any other
+  standard. Its thresholds (v1_clean) were chosen in simulation, on the three example
+  scenarios with the ideal sensor; they are not validated for other conditions.
+- It is longitudinal only, reacts to one lead, has a constant set speed and no driver
+  interaction, and uses an unfiltered lead-acceleration estimate that passes perception
+  errors through. Details: [controllers.md](controllers.md#assumptions-and-limits).
+- Nominal success in three scenarios is not evidence of safety. The tuning was chosen
+  so that the nominal runs are clean, which makes them a baseline for fault injection,
+  not a validation result.
 
 ## Fault injection
 
@@ -88,7 +99,7 @@ in every phase.
 - Training and evaluation data come from the same simulator and the same fault
   generators. Reported accuracy is therefore an upper bound on what could be expected elsewhere.
 - The diagnosis is blind to fault labels, but the developer who designs the features
-  knows which fault families exist. That knowledge can leak into feature design. Phase 7
+  knows which fault families exist. That knowledge can leak into feature design. Phase 8
   will document which features were chosen and why.
 - The public failure signature states when a requirement was first violated. That time
   is computed from true kinematics, so a small amount of truth-derived information
@@ -123,10 +134,17 @@ in every phase.
 
 ## Reproducibility
 
-- Bit-identical reproduction is expected for the same seed, configuration, dependency
-  versions and platform. Across operating systems or CPU architectures, floating-point
-  differences may cause small deviations. Repeatability within one machine is tested;
-  cross-platform agreement has not been checked yet.
+- Bit-identical reproduction is expected for the same seed, configuration and dependency
+  versions. The golden-run test checks it for six reference runs on Windows and Linux
+  (x86-64) in CI. Other CPU architectures, other dependency versions and scenarios
+  outside the golden set are not checked; there, floating-point differences in maths
+  libraries could cause small deviations.
+- The golden check compares exact bits. A future dependency or platform that differs only
+  in the last digit of a float fails it, by design; such a difference must be
+  investigated and accepted explicitly, not absorbed by a tolerance.
+- The adapter relies on HighwayEnv internals. The version is pinned below 1.13 and a
+  contract test checks those internals, but a HighwayEnv upgrade still needs the manual
+  procedure in `docs/simulation.md`.
 - The scripted scenarios draw no random numbers, so the seed currently does not change
   a trajectory.
 - The run metadata holds a wall-clock timestamp, so two result files of the same run

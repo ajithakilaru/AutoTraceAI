@@ -33,6 +33,7 @@ class StrictModel(BaseModel):
 _UNIT_SUFFIXES: Final[tuple[tuple[str, str], ...]] = (
     ("_per_s2", "1/s²"),
     ("_per_s", "1/s"),
+    ("_mps3", "m/s³"),
     ("_mps2", "m/s²"),
     ("_mps", "m/s"),
     ("_rad", "rad"),

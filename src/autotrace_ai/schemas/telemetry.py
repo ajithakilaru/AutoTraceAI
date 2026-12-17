@@ -78,6 +78,49 @@ class ControllerAction(StrictModel):
     )
 
 
+class ControllerState(StrEnum):
+    """Operating state of the ACC/AEB controller."""
+
+    FREE_DRIVING = "free_driving"
+    FOLLOWING = "following"
+    EMERGENCY_BRAKING = "emergency_braking"
+    STOPPED = "stopped"
+
+
+class ControllerStatus(StrictModel):
+    """Internal state the controller reports with each command, as an on-board log would.
+
+    The final command itself is ``TelemetrySample.action``. Every value here is
+    computed from the observation, never from true simulator state.
+    """
+
+    state: ControllerState = Field(description="State after this step's transition.")
+    acc_request_mps2: float = Field(
+        ge=-12.0,
+        le=6.0,
+        description="Adaptive cruise request, within the ACC's own acceleration limits.",
+    )
+    requested_acceleration_mps2: float = Field(
+        ge=-12.0,
+        le=6.0,
+        description="Request after arbitration (AEB, standstill hold or ACC), before the "
+        "jerk limit.",
+    )
+    aeb_active: bool = Field(description="Whether emergency braking is commanded at this step.")
+    perceived_ttc_s: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Time-to-collision computed from the observation. Null when no lead "
+        "is detected or the lead is not closing faster than the AEB minimum closing speed.",
+    )
+    estimated_lead_acceleration_mps2: float | None = Field(
+        default=None,
+        description="Lead acceleration estimated from consecutive observations; negative "
+        "while braking. Null when no lead is detected. Unbounded, because a perception "
+        "error can produce any value.",
+    )
+
+
 class TelemetrySample(StrictModel):
     """Everything recorded on the public channel at one control step."""
 
@@ -87,7 +130,14 @@ class TelemetrySample(StrictModel):
     )
     ego: EgoState = Field(description="Measured ego motion.")
     observation: VehicleObservation = Field(description="Observation given to the controller.")
-    action: ControllerAction = Field(description="Command returned by the controller.")
+    action: ControllerAction = Field(
+        description="Final command returned by the controller, after arbitration and limits."
+    )
+    controller_status: ControllerStatus | None = Field(
+        default=None,
+        description="Controller state and intermediate requests. Null for controllers that "
+        "report none.",
+    )
 
 
 class ExperimentMetadata(StrictModel):

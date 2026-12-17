@@ -30,3 +30,14 @@ jobs:
         run: uv run mypy
       - name: Test
         run: uv run pytest
+      # Renders on a machine without a display (Linux) and prints the trace digest,
+      # which must be identical on every platform (tests/test_golden_runs.py checks it).
+      - name: Render demonstration
+        run: uv run autotrace-ai simulate configs/scenarios/cut_in.json --gif data/demo/cut_in.gif --gif-every 2
+      - name: Upload demonstration
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-${{ matrix.os }}
+          path: data/demo/cut_in.gif
+          if-no-files-found: error
+          retention-days: 14

@@ -2,6 +2,7 @@
 
 import pytest
 
+from autotrace_ai.control.controller import AccAebController
 from autotrace_ai.ground_truth import ActorState, WorldState
 from autotrace_ai.interfaces.blind import DrivingController
 from autotrace_ai.interfaces.execution import ObservationProcessor
@@ -11,10 +12,7 @@ from autotrace_ai.schemas import (
     VehicleObservation,
     load_scenario,
 )
-from autotrace_ai.simulation.controllers import (
-    ConstantAccelerationController,
-    SimpleAdaptiveCruiseController,
-)
+from autotrace_ai.simulation.controllers import ConstantAccelerationController
 from autotrace_ai.simulation.highway_env_backend import HighwayEnvBackend
 from autotrace_ai.simulation.observation import IdealLeadObservationProcessor
 from autotrace_ai.simulation.runner import RunOutcome, run_scenario
@@ -37,7 +35,7 @@ def load(name: str) -> ScenarioConfig:
 
 @pytest.mark.parametrize("name", SCENARIO_NAMES)
 def test_telemetry_and_trace_are_aligned(name: str) -> None:
-    outcome = run(load(name), SimpleAdaptiveCruiseController())
+    outcome = run(load(name), AccAebController())
     assert len(outcome.samples) == len(outcome.trace.samples)
     for sample, world in zip(outcome.samples, outcome.trace.samples, strict=True):
         assert sample.step_index == world.step_index
@@ -57,8 +55,8 @@ def test_constant_speed_ego_collides(name: str) -> None:
 
 def test_completed_run_has_one_state_per_control_step() -> None:
     config = load("stop_and_go")
-    outcome = run(config, SimpleAdaptiveCruiseController())
-    # This records what the simple controller does in this scenario; it is not a safety claim.
+    outcome = run(config, AccAebController())
+    # This records what the v1_clean controller does here; it is not a safety claim.
     assert outcome.termination_reason is TerminationReason.COMPLETED
     assert outcome.collision_time_s is None
     assert len(outcome.samples) == 351  # 35 s / 0.1 s + the initial state
@@ -68,8 +66,8 @@ def test_completed_run_has_one_state_per_control_step() -> None:
 @pytest.mark.parametrize("name", SCENARIO_NAMES)
 def test_runs_are_reproducible(name: str) -> None:
     config = load(name)
-    first = run(config, SimpleAdaptiveCruiseController())
-    second = run(config, SimpleAdaptiveCruiseController())
+    first = run(config, AccAebController())
+    second = run(config, AccAebController())
     assert first == second
 
 
@@ -78,8 +76,8 @@ def test_scripted_scenarios_do_not_depend_on_the_seed() -> None:
     data = scenario_dict("cut_in")
     other = ScenarioConfig.model_validate(set_path(data, ("simulation", "seed"), 7))
     assert other.scenario_hash() != load("cut_in").scenario_hash()
-    assert run(other, SimpleAdaptiveCruiseController()).trace.samples == (
-        run(load("cut_in"), SimpleAdaptiveCruiseController()).trace.samples
+    assert run(other, AccAebController()).trace.samples == (
+        run(load("cut_in"), AccAebController()).trace.samples
     )
 
 
@@ -88,7 +86,7 @@ def test_scripted_scenarios_do_not_depend_on_the_seed() -> None:
 
 def test_controllers_satisfy_the_interface() -> None:
     assert isinstance(ConstantAccelerationController(), DrivingController)
-    assert isinstance(SimpleAdaptiveCruiseController(), DrivingController)
+    assert isinstance(AccAebController(), DrivingController)
 
 
 def observation(
@@ -102,30 +100,18 @@ def observation(
     )
 
 
-def test_acc_cruises_without_a_lead() -> None:
-    controller = SimpleAdaptiveCruiseController()
-    controller.reset(load("emergency_braking").controller, 0.1)
-    # desired 30 m/s, speed gain 0.4 /s, limit +2 m/s²
-    assert controller.act(observation(28.0)).acceleration_mps2 == pytest.approx(0.8)
-    assert controller.act(observation(20.0)).acceleration_mps2 == pytest.approx(2.0)
-
-
-def test_acc_follows_a_lead() -> None:
-    controller = SimpleAdaptiveCruiseController()
-    controller.reset(load("emergency_braking").controller, 0.1)
-    # desired gap 4 + 1.8 * 20 = 40 m; 0.25 * (30 - 40) + 0.6 * (-2) = -3.7 m/s²
-    assert controller.act(observation(20.0, 30.0, -2.0)).acceleration_mps2 == pytest.approx(-3.7)
-    assert controller.act(observation(20.0, 1.0, -10.0)).acceleration_mps2 == pytest.approx(-8.0)
-
-
-def test_acc_requires_reset() -> None:
-    with pytest.raises(RuntimeError):
-        SimpleAdaptiveCruiseController().act(observation(10.0))
-
-
 def test_constant_controller_ignores_the_observation() -> None:
     controller = ConstantAccelerationController(-1.5)
     assert controller.act(observation(10.0, 2.0, -5.0)).acceleration_mps2 == -1.5
+    assert controller.status() is None
+
+
+def test_telemetry_records_the_controller_status() -> None:
+    outcome = run(load("emergency_braking"), AccAebController())
+    statuses = [sample.controller_status for sample in outcome.samples]
+    assert all(status is not None for status in statuses)
+    constant = run(load("emergency_braking"), ConstantAccelerationController(0.0))
+    assert all(sample.controller_status is None for sample in constant.samples)
 
 
 # --- ideal sensor -------------------------------------------------------------------
@@ -177,7 +163,7 @@ def test_sensor_reports_zero_gap_when_overlapping() -> None:
 
 
 def test_initial_observation_in_emergency_braking() -> None:
-    outcome = run(load("emergency_braking"), SimpleAdaptiveCruiseController())
+    outcome = run(load("emergency_braking"), AccAebController())
     first = outcome.samples[0].observation
     assert first.lead_distance_m == pytest.approx(55.0)  # 70 - 2.5 - (10 + 2.5)
     assert first.lead_relative_speed_mps == 0.0

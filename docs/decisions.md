@@ -262,3 +262,101 @@ physics step where it happens, so the last step may be shorter than a control pe
 Consequences: Telemetry and trace always have the same length and step indices. Analyses
 must not treat the final command as applied.
 
+## ADR-017: Golden runs with exact digests; HighwayEnv contract and pin
+
+Date: 2026-12-16. Status: Accepted. Extends ADR-014.
+
+Context: Repeatability was tested on one machine only, and the adapter depends on
+HighwayEnv internals that a release may change without notice, either breaking the
+adapter or silently changing results.
+
+Decision: A run's true-state trace is identified by a SHA-256 digest of its canonical
+JSON, in which floats are exact. Six reference runs (three scenarios, two controllers)
+are stored in `tests/golden/simulation_runs.json` with whole-trace and per-step digests.
+The golden test requires bit-identical results and runs in CI on Linux and Windows
+against the same file. Comparison is exact rather than within a tolerance: any
+difference must be found and accepted explicitly. HighwayEnv is pinned below the next
+minor release, and a contract test checks each internal the adapter uses by name.
+
+Consequences: Cross-platform agreement and unintended behaviour changes are detected
+automatically, and a mismatch names the first differing control step. Any intended
+change to simulation behaviour requires regenerating the golden file, which makes it
+visible in review. A platform or dependency that differs only in rounding fails the
+test until someone decides; if that happens, per-platform golden files are the fallback,
+not a tolerance.
+
+
+## ADR-018: ACC and AEB controllers inserted as Phase 4
+
+Date: 2026-12-17. Status: Accepted. Renumbers the roadmap again, as ADR-009 did.
+
+Context: The controller under test was a stateless linear test controller from Phase 3.
+Fault injection, diagnosis and counterfactuals need a realistic system under test with
+states and an emergency function, before telemetry storage.
+
+Decision: A new Phase 4, ACC and AEB controllers, is inserted. Old phases 4 to 14 become
+5 to 15. Roadmap, requirements, architecture and the placeholder package docstrings use
+the new numbers; ADRs written earlier keep the numbers that were valid when they were
+written.
+
+Consequences: Telemetry storage is now Phase 5, safety metrics Phase 6 and fault
+injection Phase 7.
+
+## ADR-019: Controller configuration, named tuning and recorded status
+
+Date: 2026-12-17. Status: Accepted. Supersedes the flat `ControllerConfig` of Phase 2.
+
+Context: The controller needs a reusable, named tuning (`v1_clean`) while the set speed
+differs per scenario. Every run must stay reproducible from its scenario hash, and the
+telemetry must show the requested acceleration, state and AEB activation.
+
+Decision: `ControllerConfig` holds the set speed and a nested `ControllerParameters`
+(the tuning, with a `name`). Each example scenario embeds the full tuning, so the
+scenario hash covers it; `configs/controllers/v1_clean.json` is the reference copy and
+a test checks the scenarios against it. `DrivingController` gains `status()`, and the
+run loop stores its result in `TelemetrySample.controller_status`. The Phase 3
+`SimpleAdaptiveCruiseController` is removed: its law is the ACC part of the new
+controller.
+
+Consequences: Changing the tuning changes the scenario hash, by design. The golden
+scenario hashes and golden runs were regenerated deliberately on 2026-12-17. Swapping
+tunings without editing files is done with `--controller-parameters`. Controllers
+without internal state return `None` from `status()`.
+
+## ADR-020: AEB uses an estimated lead deceleration; AEB is exempt from the jerk limit
+
+Date: 2026-12-17. Status: Accepted.
+
+Context: With a needed-deceleration criterion that assumed a constant-speed lead, AEB
+triggered 3.2 s after an 8 m/s² lead stop and the true gap fell to 0.54 m. A higher TTC
+threshold fixed that but triggered AEB in ordinary stop-and-go traffic. A comfort jerk
+limit of 2.5 m/s³ would need 3.2 s to reach full AEB braking.
+
+Decision: The controller estimates the lead acceleration from consecutive observations
+(plain difference, reset when the gap jumps, which indicates a different vehicle). The
+AEB's needed deceleration is the larger of the constant-speed and the lead-stops
+estimates. AEB commands full braking immediately; the jerk limit applies to every other
+command, including the release from AEB. Drive-off from standstill needs a clear path,
+so the ego does not creep up to a stopped vehicle.
+
+Consequences: In emergency braking, AEB triggers 1.0 s after the lead starts braking
+and the ego stops 32.6 m behind it; no example scenario triggers AEB otherwise. The
+unfiltered estimate makes the AEB sensitive to relative-speed errors, which is useful
+for the fault-injection phase and documented as a limitation.
+
+## ADR-021: Telemetry plots with matplotlib, evaluated from ground truth
+
+Date: 2026-12-17. Status: Accepted. The dashboard of Phase 13 remains Plotly.
+
+Context: The controller phase asks for plots of speed, following distance and
+acceleration from actual runs, without a display, before the dashboard exists.
+
+Decision: `simulation.plots` draws a static PNG with matplotlib's Agg backend
+(`autotrace-ai simulate --plot`). Speed and gap come from the true-state trace, so the
+evaluation is independent of what the controller perceived; requests and state come
+from the public telemetry. Panels share the time axis and each has one y-scale.
+matplotlib, already installed through HighwayEnv, becomes an explicit dependency.
+
+Consequences: Plots are reproducible from the command line. They are written under
+`data/`, which is git-ignored, except the three nominal plots committed in
+`docs/images/controllers/` for the documentation.

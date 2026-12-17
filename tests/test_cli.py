@@ -1,5 +1,6 @@
 """Tests for the ``autotrace-ai simulate`` command."""
 
+import json
 import runpy
 from pathlib import Path
 from typing import Any
@@ -36,7 +37,24 @@ def test_seed_override_changes_the_hash(capsys: pytest.CaptureFixture[str]) -> N
 @pytest.mark.parametrize(
     "arguments",
     [
+        ["simulate", "--scenario", EMERGENCY],
+        ["simulate", EMERGENCY, "--scenario", EMERGENCY],  # same file twice is accepted
+    ],
+)
+def test_scenario_can_be_given_with_the_option(
+    arguments: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(arguments) == 0
+    assert "emergency_braking_highway" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["simulate"],
+        ["simulate", EMERGENCY, "--scenario", str(SCENARIO_DIR / "cut_in.json")],
         ["simulate", "missing.json"],
+        ["simulate", "--scenario", "missing.json"],
         ["simulate", EMERGENCY, "--seed", "-1"],
         ["simulate", EMERGENCY, "--controller", "constant", "--acceleration-mps2", "50"],
         ["simulate", EMERGENCY, "--gif-every", "0"],
@@ -83,3 +101,46 @@ def test_simulate_writes_a_gif(
 def test_smoke_example_runs(capsys: pytest.CaptureFixture[str]) -> None:
     runpy.run_path(str(REPO_ROOT / "examples" / "simulation_smoke.py"), run_name="__main__")
     assert "emergency_braking_highway:" in capsys.readouterr().out
+
+
+def test_summary_reports_controller_states_and_aeb(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["simulate", EMERGENCY]) == 0
+    out = capsys.readouterr().out
+    assert "controller    : acc_aeb v1_clean, set speed 30 m/s" in out
+    assert "states        : 0.0 s following, 6.0 s emergency_braking, 9.6 s stopped" in out
+    assert "AEB           : active from 6.0 s" in out
+
+
+def test_controller_parameters_file_replaces_the_tuning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    v1_clean = REPO_ROOT / "configs" / "controllers" / "v1_clean.json"
+    assert main(["simulate", EMERGENCY, "--controller-parameters", str(v1_clean)]) == 0
+    same = capsys.readouterr().out
+    assert main(["simulate", EMERGENCY]) == 0
+    assert same.splitlines()[:3] == capsys.readouterr().out.splitlines()[:3]  # same hash
+
+    no_aeb = json.loads(v1_clean.read_text(encoding="utf-8")) | {
+        "name": "acc_only",
+        "aeb_enabled": False,
+    }
+    path = tmp_path / "acc_only.json"
+    path.write_text(json.dumps(no_aeb), encoding="utf-8")
+    assert main(["simulate", EMERGENCY, "--controller-parameters", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "acc_aeb acc_only" in out
+    assert "termination   : collision at" in out
+
+
+def test_missing_controller_parameters_file_exits_with_2(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["simulate", EMERGENCY, "--controller-parameters", "missing.json"]) == 2
+    assert "file not found: missing.json" in capsys.readouterr().err
+
+
+def test_simulate_writes_a_plot(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / "plots" / "run.png"
+    assert main(["simulate", EMERGENCY, "--plot", str(path)]) == 0
+    assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    assert f"plot          : {path}" in capsys.readouterr().out

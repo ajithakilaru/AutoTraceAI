@@ -19,6 +19,7 @@ from autotrace_ai.interfaces.execution import (
 from autotrace_ai.schemas import (
     ControllerAction,
     ControllerConfig,
+    ControllerStatus,
     ExperimentMetadata,
     SafetyRequirement,
     ScenarioConfig,
@@ -51,6 +52,9 @@ class StubController:
 
     def act(self, observation: VehicleObservation) -> ControllerAction:
         return ControllerAction(acceleration_mps2=0.0)
+
+    def status(self) -> ControllerStatus | None:
+        return None
 
 
 class StubObservationProcessor:

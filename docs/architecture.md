@@ -47,18 +47,19 @@ from the ego's own measurements.
 | `ground_truth` | Private models: fault configuration, experiment label, true state, safety results. | 2 (done) |
 | `interfaces` | Protocols between components: `blind` and `execution`. | 2 (done) |
 | `data_dictionary` | Generates `docs/data_dictionary.md` from the models. | 2 (done) |
-| `simulation` | HighwayEnv backend adapter, ideal observation processor, test controllers, run loop. | 3 (done) |
-| `cli` | `autotrace-ai simulate`. | 3 (done) |
-| `telemetry` | Recorder implementations. | 4 |
-| `storage` | Parquet writing and reading; DuckDB queries over runs. | 4 |
-| `safety` | Safety oracle and failure signatures. | 5 |
-| `faults` | Fault injector implementations and campaigns. | 6 |
-| `diagnosis` | Features and ML models over public data; ranked hypotheses. | 7 |
-| `counterfactual` | Single-factor counterfactuals; deterministic verdict rule. | 8 |
-| `minimization` | Reduce a failing scenario to a minimal reproducer. | 9 |
-| `regression` | Emit a pytest test and scenario file. | 10 |
-| `agents` | LangGraph workflow and typed tools; deterministic fallback policy; reports. | 11 |
-| `dashboard` | Streamlit and Plotly views over stored results. | 12 |
+| `simulation` | HighwayEnv backend adapter, ideal observation processor, open-loop test controller, run loop, telemetry plots. | 3 (done) |
+| `control` | Simulation-only ACC/AEB controller: control laws, states, arbitration, limits. Blind. | 4 (done) |
+| `cli` | `autotrace-ai simulate`, with `--plot` and `--controller-parameters`. | 3, 4 (done) |
+| `telemetry` | Recorder implementations. | 5 |
+| `storage` | Parquet writing and reading; DuckDB queries over runs. | 5 |
+| `safety` | Safety oracle and failure signatures. | 6 |
+| `faults` | Fault injector implementations and campaigns. | 7 |
+| `diagnosis` | Features and ML models over public data; ranked hypotheses. | 8 |
+| `counterfactual` | Single-factor counterfactuals; deterministic verdict rule. | 9 |
+| `minimization` | Reduce a failing scenario to a minimal reproducer. | 10 |
+| `regression` | Emit a pytest test and scenario file. | 11 |
+| `agents` | LangGraph workflow and typed tools; deterministic fallback policy; reports. | 12 |
+| `dashboard` | Streamlit and Plotly views over stored results. | 13 |
 
 ## Interfaces
 
@@ -70,7 +71,7 @@ no base class.
 | `SimulationBackend` | `interfaces.execution` | `ScenarioConfig`, then `ControllerAction` per step | `WorldState` |
 | `ObservationProcessor` | `interfaces.execution` | `WorldState` | fault-free `VehicleObservation` |
 | `FaultInjector` | `interfaces.execution` | `FaultConfig`; observation or action | perturbed observation or action |
-| `DrivingController` | `interfaces.blind` | `VehicleObservation` | `ControllerAction` |
+| `DrivingController` | `interfaces.blind` | `VehicleObservation` | `ControllerAction`; `status()` gives the `ControllerStatus` behind it |
 | `TelemetryRecorder` | `interfaces.execution` | `TelemetrySample` and `WorldState` per step | `SimulationResult` and `GroundTruthTrace` |
 | `SafetyMetricEvaluator` | `interfaces.execution` | result, trace, `SafetyRequirement` list | `SafetyMetricResult` per requirement |
 
@@ -140,7 +141,7 @@ flowchart TB
 
 Counterfactual and minimization request new runs through the same execution loop. How a
 counterfactual intervenes on a suspected mechanism without reading the fault
-configuration is a design task of Phase 8.
+configuration is a design task of Phase 9.
 
 ## One control step
 
@@ -168,7 +169,7 @@ oracle turns them into `SafetyMetricResult` values and, for a failed run, a `Fai
 
 ## Data stores
 
-Planned layout under `data/` (git-ignored), from Phase 4:
+Planned layout under `data/` (git-ignored), from Phase 5:
 
 ```
 data/runs/<run_id>/
@@ -183,8 +184,9 @@ data/runs/<run_id>/
 - `config` and `hashing` depend on no other subpackage.
 - `schemas` depends only on `hashing`.
 - `ground_truth` depends on `schemas` and `hashing`. The reverse is forbidden.
-- `schemas`, `interfaces.blind`, `simulation.controllers`, `diagnosis`, `counterfactual`, `minimization`,
-  `regression`, `agents` and `dashboard` must not import `ground_truth` or `faults`.
+- `schemas`, `interfaces.blind`, `simulation.controllers`, `control`, `diagnosis`,
+  `counterfactual`, `minimization`, `regression`, `agents` and `dashboard` must not
+  import `ground_truth` or `faults`.
 - `agents` calls other subpackages through typed tool functions only.
 
 `tests/test_boundary.py` enforces the fourth rule in two ways: it parses the imports of

@@ -31,6 +31,9 @@ from autotrace_ai.ground_truth import (
 from autotrace_ai.schemas import (
     ControllerAction,
     ControllerConfig,
+    ControllerParameters,
+    ControllerState,
+    ControllerStatus,
     EgoState,
     ExperimentMetadata,
     FailureMode,
@@ -64,9 +67,11 @@ PUBLIC_MODELS: Final[tuple[type[BaseModel], ...]] = (
     LaneChangeEvent,
     SimulationConfig,
     ControllerConfig,
+    ControllerParameters,
     SafetyRequirement,
     VehicleObservation,
     ControllerAction,
+    ControllerStatus,
     EgoState,
     TelemetrySample,
     ExperimentMetadata,
@@ -89,6 +94,7 @@ ENUMS: Final[tuple[type[Enum], ...]] = (
     SafetyMetric,
     Unit,
     TerminationReason,
+    ControllerState,
     FailureMode,
     FaultType,
 )
@@ -120,6 +126,7 @@ All quantities are in SI units. The unit is part of the field name:
 | `_m` | m | position, distance, length |
 | `_mps` | m/s | speed |
 | `_mps2` | m/s² | acceleration |
+| `_mps3` | m/s³ | jerk (rate of change of acceleration) |
 | `_rad` | rad | angle |
 | `_per_s` | 1/s | controller gain |
 | `_per_s2` | 1/s² | controller gain |
@@ -169,7 +176,7 @@ configuration and is private.
 
 `autotrace_ai.schemas.io` reads and writes every model as UTF-8 JSON
 (`load_json`, `save_json`, `from_json`, `to_json`, `load_scenario`). Example files
-are in `configs/scenarios/` and `configs/faults/`.
+are in `configs/scenarios/`, `configs/controllers/` and `configs/faults/`.
 
 ### Cross-field validation
 
@@ -185,7 +192,8 @@ Beyond the per-field ranges in the tables, these rules are checked:
   - actor and requirement identifiers are unique;
   - every vehicle starts in an existing lane and is narrower than the lane;
   - vehicles in the same lane do not overlap at the start;
-  - controller limits do not exceed the ego vehicle's limits;
+  - the controller set speed, acceleration limit and AEB deceleration do not exceed
+    the ego vehicle's limits;
   - every event refers to an existing actor and starts before the scenario ends;
   - an actor has no two events of the same kind at the same time;
   - a speed change alters the speed, stays within the actor's maximum speed and does
@@ -195,6 +203,8 @@ Beyond the per-field ranges in the tables, these rules are checked:
   - `emergency_braking` has a vehicle ahead in the ego lane braking at 4 m/s² or more;
   - `cut_in` has an actor changing into the ego lane;
   - `stop_and_go` has a vehicle ahead in the ego lane that slows down and speeds up.
+- **ControllerParameters**: the AEB deceleration is at least the ACC deceleration
+  limit, and the standstill hold deceleration is at most the ACC limit.
 - **VehicleObservation**: lead distance and relative speed are present exactly when a
   lead is detected.
 - **SimulationResult** and **GroundTruthTrace**: step indices are consecutive from 0

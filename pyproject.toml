@@ -7,7 +7,10 @@ authors = [{ name = "Ajitha" }]
 requires-python = ">=3.11,<3.12"
 dependencies = [
     "gymnasium>=1.4.0",
-    "highway-env>=1.12.2",
+    # The adapter relies on HighwayEnv internals: raise this pin only as described in
+    # "Upgrading HighwayEnv" in docs/simulation.md.
+    "highway-env>=1.12.2,<1.13",
+    "matplotlib>=3.10",
     "numpy>=2.4.6",
     "pillow>=13.0.0",
     "pydantic>=2.14.4",

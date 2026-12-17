@@ -18,6 +18,7 @@ BLIND_PATHS = [
     "schemas",
     "interfaces/blind.py",
     "simulation/controllers.py",
+    "control",
     "diagnosis",
     "counterfactual",
     "minimization",

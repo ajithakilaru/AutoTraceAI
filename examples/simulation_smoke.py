@@ -4,14 +4,14 @@ Run from the repository root:
 
     uv run python examples/simulation_smoke.py
 
-It uses the simulation-only test controller, injects no fault and computes no
-safety metrics.
+It uses the simulation-only ACC/AEB controller with its v1_clean tuning, injects no
+fault and computes no safety metrics.
 """
 
 from pathlib import Path
 
+from autotrace_ai.control.controller import AccAebController
 from autotrace_ai.schemas import load_scenario
-from autotrace_ai.simulation.controllers import SimpleAdaptiveCruiseController
 from autotrace_ai.simulation.highway_env_backend import HighwayEnvBackend
 from autotrace_ai.simulation.observation import IdealLeadObservationProcessor
 from autotrace_ai.simulation.runner import run_scenario
@@ -26,7 +26,7 @@ def main() -> None:
         outcome = run_scenario(
             scenario,
             backend,
-            SimpleAdaptiveCruiseController(),
+            AccAebController(),
             IdealLeadObservationProcessor(),
             run_id="smoke",
         )

@@ -7,22 +7,26 @@ Phases were renumbered on 2026-12-15: the foundation, first recorded as Phase 0,
 Phase 1, and a new Phase 2 for schemas and interfaces was inserted. Later phases moved
 up by two. See ADR-009 in [decisions.md](decisions.md) for the mapping.
 
+On 2026-12-17 a new Phase 4, ACC and AEB controllers, was inserted and the later phases
+moved up by one: old 4 to 14 are now 5 to 15 (ADR-018).
+
 | Phase | Title | Status |
 |---|---|---|
 | 1 | Foundation | Complete (2026-12-15) |
 | 2 | Domain schemas and interfaces | Complete (2026-12-15) |
 | 3 | HighwayEnv simulation backend | Complete (2026-12-15) |
-| 4 | Telemetry storage | Not started |
-| 5 | Deterministic safety metrics | Not started |
-| 6 | Fault injection and campaigns | Not started |
-| 7 | Blind ML diagnosis | Not started |
-| 8 | Counterfactual validation | Not started |
-| 9 | Scenario minimization | Not started |
-| 10 | Regression test generation | Not started |
-| 11 | Agentic orchestration | Not started |
-| 12 | Dashboard | Not started |
-| 13 | Evaluation and release | Not started |
-| 14 | Optional: PyTorch research extension | Not started |
+| 4 | ACC and AEB controllers | Complete (2026-12-17) |
+| 5 | Telemetry storage | Not started |
+| 6 | Deterministic safety metrics | Not started |
+| 7 | Fault injection and campaigns | Not started |
+| 8 | Blind ML diagnosis | Not started |
+| 9 | Counterfactual validation | Not started |
+| 10 | Scenario minimization | Not started |
+| 11 | Regression test generation | Not started |
+| 12 | Agentic orchestration | Not started |
+| 13 | Dashboard | Not started |
+| 14 | Evaluation and release | Not started |
+| 15 | Optional: PyTorch research extension | Not started |
 | Later | Optional: CARLA backend | Not scheduled |
 
 ## Phase 1: Foundation (complete)
@@ -93,17 +97,54 @@ Requirements: FR-01, FR-02, FR-15. New dependencies: `highway-env` 1.12.2, `gymn
 Exit criteria: the same scenario and seed give identical results in a test; all three
 example scenarios run headless. Met: 319 tests pass.
 
-Moved to Phase 4: the `TelemetryRecorder` implementation and run metadata
+Moved to Phase 5: the `TelemetryRecorder` implementation and run metadata
 (`ExperimentMetadata` with dependency versions); results are kept in memory for now.
-Moved to Phase 6: inserting the `FaultInjector` into the loop; every run is nominal.
+Moved to Phase 7: inserting the `FaultInjector` into the loop; every run is nominal.
 
-Open items:
+Follow-up, resolving the open items of this phase:
 
-- Rendering tests have run on Windows only. On display-less Linux CI they rely on SDL's
-  `offscreen` driver being present in the pygame-ce wheel; the first CI run will show.
-- Cross-platform bit-identical trajectories have not been checked.
+- Linux rendering: the full suite, including the rendering tests, passed on Linux CI
+  without a display (2026-12-16). CI now also renders a demonstration GIF on each
+  platform and uploads it as an artifact.
+- Cross-platform reproducibility: `RunOutcome.trace_digest` and a golden-run test over
+  six reference runs, run by CI on Linux and Windows against one reference file.
+- HighwayEnv internals: version pinned to `>=1.12.2,<1.13`, a contract test for every
+  internal the adapter uses, and an upgrade procedure in [simulation.md](simulation.md).
+- Exit criterion: CI passes on both platforms. Locally on Windows: 348 tests pass.
 
-## Phase 4: Telemetry storage
+## Phase 4: ACC and AEB controllers (complete)
+
+Requirements: FR-02, FR-16. New dependency: `matplotlib` (telemetry plots). Details:
+[controllers.md](controllers.md).
+
+- `AccAebController` in the new blind package `autotrace_ai.control`: a constant-time-
+  headway ACC law, an AEB supervisor with TTC and needed-deceleration triggers that
+  account for an estimated lead deceleration, and arbitration in which AEB overrides
+  the ACC.
+- Acceleration, braking and jerk limits; the jerk limit is not applied while AEB is
+  active, a documented exception.
+- Explicit states FREE_DRIVING, FOLLOWING, EMERGENCY_BRAKING and STOPPED, with
+  transition rules, hysteresis on AEB release, a drive-off gate and a defined reset.
+- Telemetry records the requested acceleration, the final command, the state and AEB
+  activation (`ControllerStatus`, via the new `DrivingController.status()`).
+- Nominal tuning `configs/controllers/v1_clean.json`, embedded in every example
+  scenario; `ControllerConfig` now holds the set speed and a named `ControllerParameters`.
+- CLI: the controller is the default, `--controller-parameters` swaps the tuning and
+  `--plot` writes speed, gap, acceleration and state plots evaluated from ground truth.
+- Tests for free driving, following, lead deceleration, emergency braking, cut-in,
+  stationary vehicles, zero relative speed, invalid observations and numerical
+  boundaries, plus closed-loop runs judged from the true trace.
+- Replaced: the Phase 3 `SimpleAdaptiveCruiseController`, whose control law is the ACC
+  part of the new controller. Golden scenario hashes and golden runs were regenerated
+  on purpose because the controller configuration and behaviour changed.
+
+Exit criteria: all three example scenarios complete without collision and with a true
+gap of at least 2 m; the ACC alone collides in emergency braking, so the AEB is
+exercised; telemetry plots come from actual runs. Met: 449 tests pass.
+
+Not done in this phase, by instruction: no faults.
+
+## Phase 5: Telemetry storage
 
 Requirements: FR-03, FR-04. New dependencies: `pandas`, `pyarrow`, `duckdb`.
 
@@ -115,7 +156,7 @@ Requirements: FR-03, FR-04. New dependencies: `pandas`, `pyarrow`, `duckdb`.
 
 Exit criteria: a round-trip test passes; the three kinds of data are in separate files.
 
-## Phase 5: Deterministic safety metrics
+## Phase 6: Deterministic safety metrics
 
 Requirements: FR-05. New dependencies: `scipy` if needed.
 
@@ -124,7 +165,7 @@ Requirements: FR-05. New dependencies: `scipy` if needed.
 
 Exit criteria: every metric has unit tests with hand-calculated expected values.
 
-## Phase 6: Fault injection and campaigns
+## Phase 7: Fault injection and campaigns
 
 Requirements: FR-06.
 
@@ -135,7 +176,7 @@ Requirements: FR-06.
 Exit criteria: a nominal run is unchanged by the injection layer; each fault changes
 the run in the documented way; fault labels appear only in the ground-truth store.
 
-## Phase 7: Blind ML diagnosis
+## Phase 8: Blind ML diagnosis
 
 Requirements: FR-07, NFR-02. New dependencies: `scikit-learn`.
 
@@ -146,7 +187,7 @@ Requirements: FR-07, NFR-02. New dependencies: `scikit-learn`.
 Exit criteria: evaluation metrics are produced by a documented command; the boundary
 check still passes.
 
-## Phase 8: Counterfactual validation
+## Phase 9: Counterfactual validation
 
 Requirements: FR-08.
 
@@ -156,7 +197,7 @@ Requirements: FR-08.
 Exit criteria: for a known injected fault, the matching counterfactual is judged
 supported and an unrelated one is not.
 
-## Phase 9: Scenario minimization
+## Phase 10: Scenario minimization
 
 Requirements: FR-09.
 
@@ -164,7 +205,7 @@ Requirements: FR-09.
 
 Exit criteria: the minimized scenario reproduces the failure and is no larger than the original.
 
-## Phase 10: Regression test generation
+## Phase 11: Regression test generation
 
 Requirements: FR-10.
 
@@ -172,17 +213,17 @@ Requirements: FR-10.
 
 Exit criteria: a generated test runs under `uv run pytest` and detects the failure.
 
-## Phase 11: Agentic orchestration
+## Phase 12: Agentic orchestration
 
 Requirements: FR-11, FR-13. New dependencies: `langgraph`.
 
-- LangGraph workflow over typed tools for the steps of phases 5 to 10.
+- LangGraph workflow over typed tools for the steps of phases 6 to 11.
 - Deterministic policy so the workflow runs without an LLM.
 - Diagnosis report.
 
 Exit criteria: the end-to-end workflow passes in CI without an API key.
 
-## Phase 12: Dashboard
+## Phase 13: Dashboard
 
 Requirements: FR-12. New dependencies: `streamlit`, `plotly`.
 
@@ -190,7 +231,7 @@ Requirements: FR-12. New dependencies: `streamlit`, `plotly`.
 
 Exit criteria: the dashboard starts and displays a stored run and its findings.
 
-## Phase 13: Evaluation and release
+## Phase 14: Evaluation and release
 
 Requirements: NFR-05, NFR-08, NFR-10.
 
@@ -199,7 +240,7 @@ Requirements: NFR-05, NFR-08, NFR-10.
 
 Exit criteria: a reader can reproduce every published number from the README.
 
-## Phase 14: Optional PyTorch research extension
+## Phase 15: Optional PyTorch research extension
 
 - Sequence models over telemetry as an alternative diagnosis backend, compared against
   the scikit-learn baseline under the same evaluation protocol.

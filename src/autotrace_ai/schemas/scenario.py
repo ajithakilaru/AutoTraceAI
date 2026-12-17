@@ -154,21 +154,19 @@ class SimulationConfig(StrictModel):
         return self
 
 
-class ControllerConfig(StrictModel):
-    """Parameters of the simulation-only adaptive cruise controller.
+class ControllerParameters(StrictModel):
+    """A named tuning of the simulation-only ACC/AEB controller, such as ``v1_clean``.
 
-    The controller is a test subject for failure analysis. It is not production
-    driving software.
+    The thresholds are simulation-only choices for failure analysis research. They are
+    not derived from, and make no claim to satisfy, any production automotive standard.
+    See ``docs/controllers.md`` for the equations and the reason for each value.
     """
 
-    controller_type: Literal["adaptive_cruise"] = Field(
-        default="adaptive_cruise", description="Controller family."
+    name: str = Field(
+        pattern=r"^[a-z][a-z0-9_]{0,31}$",
+        description="Name of this tuning, for example 'v1_clean'. Part of the scenario hash.",
     )
-    desired_speed_mps: float = Field(
-        gt=0.0,
-        le=MAX_SPEED_MPS,
-        description="Cruise speed when no lead vehicle constrains the ego.",
-    )
+    # Adaptive cruise control
     time_headway_s: float = Field(ge=0.5, le=5.0, description="Desired time gap to the lead.")
     standstill_distance_m: float = Field(
         ge=1.0, le=10.0, description="Desired bumper-to-bumper gap at standstill."
@@ -179,11 +177,81 @@ class ControllerConfig(StrictModel):
         ge=0.0, le=5.0, description="Gain on the relative speed to the lead."
     )
     max_acceleration_mps2: float = Field(
-        gt=0.0, le=6.0, description="Largest acceleration the controller may command."
+        gt=0.0, le=6.0, description="Largest acceleration the ACC may command."
     )
     max_deceleration_mps2: float = Field(
-        gt=0.0, le=12.0, description="Largest deceleration the controller may command, a magnitude."
+        gt=0.0, le=12.0, description="Largest deceleration the ACC may command, a magnitude."
     )
+    max_jerk_mps3: float = Field(
+        gt=0.0,
+        le=50.0,
+        description="Largest change of the command per second, in both directions. "
+        "Not applied while emergency braking is active.",
+    )
+    # Standstill
+    standstill_speed_mps: float = Field(
+        gt=0.0, le=1.0, description="Speed at or below which the ego counts as stopped."
+    )
+    standstill_hold_deceleration_mps2: float = Field(
+        gt=0.0, le=5.0, description="Brake command that holds the stopped ego, a magnitude."
+    )
+    drive_off_acceleration_mps2: float = Field(
+        gt=0.0,
+        le=2.0,
+        description="Smallest ACC request that ends a standstill and drives off.",
+    )
+    # Autonomous emergency braking
+    aeb_enabled: bool = Field(default=True, description="Whether the AEB supervisor runs.")
+    aeb_ttc_threshold_s: float = Field(
+        gt=0.0,
+        le=10.0,
+        description="AEB triggers when the perceived time-to-collision is at or below this.",
+    )
+    aeb_trigger_deceleration_mps2: float = Field(
+        gt=0.0,
+        le=12.0,
+        description="AEB triggers when the deceleration needed to stop the closing before "
+        "the distance margin is used up reaches this, a magnitude.",
+    )
+    aeb_deceleration_mps2: float = Field(
+        gt=0.0, le=12.0, description="Brake command while AEB is active, a magnitude."
+    )
+    aeb_min_closing_speed_mps: float = Field(
+        gt=0.0,
+        le=10.0,
+        description="AEB considers a lead only if it closes faster than this.",
+    )
+    aeb_distance_margin_m: float = Field(
+        ge=0.0, le=10.0, description="Gap the AEB tries to keep when computing needed deceleration."
+    )
+
+    @model_validator(mode="after")
+    def _check_consistency(self) -> Self:
+        if self.aeb_deceleration_mps2 < self.max_deceleration_mps2:
+            raise ValueError("aeb_deceleration_mps2 must be at least the ACC max_deceleration_mps2")
+        if self.standstill_hold_deceleration_mps2 > self.max_deceleration_mps2:
+            raise ValueError(
+                "standstill_hold_deceleration_mps2 must not exceed max_deceleration_mps2"
+            )
+        return self
+
+
+class ControllerConfig(StrictModel):
+    """The controller under test in a scenario: its set speed and its tuning.
+
+    The controller is a simulation-only test subject for failure analysis. It is not
+    production driving software.
+    """
+
+    controller_type: Literal["acc_aeb"] = Field(
+        default="acc_aeb", description="Controller family: adaptive cruise with AEB."
+    )
+    desired_speed_mps: float = Field(
+        gt=0.0,
+        le=MAX_SPEED_MPS,
+        description="Set speed: cruise speed when no lead vehicle constrains the ego.",
+    )
+    parameters: ControllerParameters = Field(description="Tuning of the controller.")
 
 
 class ScenarioConfig(StrictModel):
@@ -273,12 +341,14 @@ class ScenarioConfig(StrictModel):
                     raise ValueError(f"'{first_id}' and '{second_id}' overlap at the start")
 
     def _check_controller_limits(self) -> None:
+        parameters = self.controller.parameters
         if self.controller.desired_speed_mps > self.ego.max_speed_mps:
             raise ValueError("controller desired_speed_mps exceeds the ego max_speed_mps")
-        if self.controller.max_acceleration_mps2 > self.ego.max_acceleration_mps2:
+        if parameters.max_acceleration_mps2 > self.ego.max_acceleration_mps2:
             raise ValueError("controller max_acceleration_mps2 exceeds the ego limit")
-        if self.controller.max_deceleration_mps2 > self.ego.max_deceleration_mps2:
-            raise ValueError("controller max_deceleration_mps2 exceeds the ego limit")
+        # The ACC limit is at most the AEB command (checked in ControllerParameters).
+        if parameters.aeb_deceleration_mps2 > self.ego.max_deceleration_mps2:
+            raise ValueError("controller aeb_deceleration_mps2 exceeds the ego limit")
 
     def _check_events(self) -> None:
         """Check actor references, timing and feasibility, then the scenario-type rule."""

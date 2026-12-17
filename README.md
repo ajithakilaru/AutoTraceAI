@@ -7,10 +7,11 @@ patterns with machine learning, tests candidate failure mechanisms by counterfac
 re-simulation, shrinks failing scenarios to minimal reproducers and turns them into
 regression tests.
 
-> **Status: Phase 3 of 14 complete.** The repository contains the project foundation,
-> the validated data schemas, the component interfaces and a HighwayEnv simulation
-> backend. Fault injection, safety metrics, ML, the agent workflow and the dashboard are
-> not implemented, and there are no benchmark results. See the [roadmap](docs/roadmap.md).
+> **Status: Phase 4 of 15 complete.** The repository contains the project foundation,
+> the validated data schemas, the component interfaces, a HighwayEnv simulation backend
+> and a simulation-only ACC/AEB controller. Fault injection, safety metrics, ML, the
+> agent workflow and the dashboard are not implemented, and there are no benchmark
+> results. See the [roadmap](docs/roadmap.md).
 
 > **Simulation only.** The controllers in this project exist to produce interesting
 > failures in a simulator. They are not production driving software and must not be
@@ -43,13 +44,19 @@ ground-truth store and is used only to score the diagnosis afterwards.
   so a second simulator such as CARLA can be added without touching the diagnosis.
 - **An enforced boundary** between public data and hidden ground truth.
 - **A HighwayEnv simulation backend** with fixed physics and control rates, scripted
-  traffic, headless execution and optional rendering, plus simulation-only test
-  controllers and an `autotrace-ai simulate` command. See [docs/simulation.md](docs/simulation.md).
+  traffic, headless execution and optional rendering, and an `autotrace-ai simulate`
+  command. See [docs/simulation.md](docs/simulation.md).
+- **A simulation-only ACC/AEB controller** as the system under test: adaptive cruise
+  control, an emergency braking supervisor that overrides it, jerk limits, explicit
+  states, and a nominal tuning `v1_clean`. Its state and requests are recorded in the
+  telemetry. See [docs/controllers.md](docs/controllers.md).
 
 ```bash
-uv run autotrace-ai simulate configs/scenarios/emergency_braking.json
+uv run autotrace-ai simulate configs/scenarios/emergency_braking.json --plot data/plots/emergency_braking.png
 uv run autotrace-ai simulate configs/scenarios/cut_in.json --gif data/demo/cut_in.gif
 ```
+
+![Emergency braking with v1_clean: speed, gap, acceleration and controller state](docs/images/controllers/emergency_braking.png)
 
 ```python
 from pathlib import Path
@@ -75,7 +82,7 @@ uv run python -m autotrace_ai.data_dictionary   # regenerate docs/data_dictionar
 ## Repository layout
 
 ```
-configs/            project settings, example scenarios and faults
+configs/            project settings, example scenarios, controller tunings and faults
 docs/               requirements, architecture, simulation, roadmap, limitations, decisions
 examples/           runnable examples
 src/autotrace_ai/   the package, one subpackage per responsibility
@@ -88,14 +95,15 @@ tests/              pytest suite
 - [Architecture](docs/architecture.md): modules, interfaces, diagrams and the CARLA path
 - [Data dictionary](docs/data_dictionary.md): every schema field with unit and range
 - [Simulation](docs/simulation.md): HighwayEnv backend, timing, model limits, demo commands
+- [Controllers](docs/controllers.md): ACC/AEB equations, states, parameters, results and plots
 - [Roadmap](docs/roadmap.md): development phases and their status
 - [Limitations](docs/limitations.md): simulation assumptions and research limits
 - [Decisions](docs/decisions.md): architecture decision records
 
 ## Technology
 
-Python 3.11, uv, Pydantic, HighwayEnv, Gymnasium, NumPy, Pillow, Pytest, Ruff and mypy
-today. Planned, phase by phase: Pandas, SciPy, DuckDB and Parquet, scikit-learn,
+Python 3.11, uv, Pydantic, HighwayEnv, Gymnasium, NumPy, Pillow, matplotlib, Pytest, Ruff
+and mypy today. Planned, phase by phase: Pandas, SciPy, DuckDB and Parquet, scikit-learn,
 LangGraph, Streamlit and Plotly, with PyTorch as an optional research extension.
 
 ## License
