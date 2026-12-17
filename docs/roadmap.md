@@ -14,6 +14,10 @@ Later on 2026-12-17 scenarios and fault injection were brought forward to Phase 
 Telemetry storage moved to Phase 6. Safety metrics moved to Phase 7, which also takes
 the fault campaign runner. Phases 8 to 15 keep their numbers (ADR-022).
 
+Later on 2026-12-17, telemetry recording and the deterministic safety evaluation were
+brought forward to Phase 6. Telemetry storage became Phase 7, together with the fault
+campaigns. Phases 8 to 15 keep their numbers (ADR-027).
+
 | Phase | Title | Status |
 |---|---|---|
 | 1 | Foundation | Complete (2026-12-15) |
@@ -21,8 +25,8 @@ the fault campaign runner. Phases 8 to 15 keep their numbers (ADR-022).
 | 3 | HighwayEnv simulation backend | Complete (2026-12-15) |
 | 4 | ACC and AEB controllers | Complete (2026-12-17) |
 | 5 | Scenarios and fault injection | Complete (2026-12-17) |
-| 6 | Telemetry storage | Not started |
-| 7 | Deterministic safety metrics and fault campaigns | Not started |
+| 6 | Telemetry recording and deterministic safety evaluation | Complete (2026-12-17) |
+| 7 | Telemetry storage and fault campaigns | Not started |
 | 8 | Blind ML diagnosis | Not started |
 | 9 | Counterfactual validation | Not started |
 | 10 | Scenario minimization | Not started |
@@ -101,9 +105,9 @@ Requirements: FR-01, FR-02, FR-15. New dependencies: `highway-env` 1.12.2, `gymn
 Exit criteria: the same scenario and seed give identical results in a test; all three
 example scenarios run headless. Met: 319 tests pass.
 
-Moved to the telemetry storage phase (now Phase 6): the `TelemetryRecorder`
-implementation and run metadata (`ExperimentMetadata` with dependency versions);
-results are kept in memory for now. Moved to the fault injection phase (done in
+Moved to a later phase: the `TelemetryRecorder` implementation and run metadata
+(`ExperimentMetadata` with dependency versions). The metadata was done in Phase 6;
+storage is Phase 7. Moved to the fault injection phase (done in
 Phase 5): inserting the `FaultInjector` into the loop; every run was nominal.
 
 Follow-up, resolving the open items of this phase:
@@ -203,31 +207,74 @@ Not done in this phase, by instruction or by design:
 - no storage, so results stay in memory;
 - no campaigns over many seeds.
 
-## Phase 6: Telemetry storage
+## Phase 6: Telemetry recording and deterministic safety evaluation (complete)
 
-Requirements: FR-03, FR-04. New dependencies: `pandas`, `pyarrow`, `duckdb`.
+Requirements: FR-03, FR-05. No new dependencies. Details:
+[safety_metrics.md](safety_metrics.md).
 
-- In-memory `TelemetryRecorder` and `ExperimentMetadata` with dependency versions
-  (moved from Phase 3).
-- Parquet writer and reader for the public result, the true-kinematics trace, the signal
-  trace and the fault label, each in its own file.
+- **Telemetry table.** `telemetry.recording.build_telemetry` turns a run into a private
+  `TelemetryTable`: one `TelemetryRow` per control step (10 Hz in the samples). Each row
+  holds:
+  - ego and target positions and velocities;
+  - true, ideal and observed relative distance and velocity;
+  - requested, applied and actual acceleration;
+  - controller state, AEB activation, collision and scenario events.
+
+  The public result, the true-state trace and the signal trace are cross-checked first.
+  `telemetry.metadata` builds `ExperimentMetadata` with dependency versions.
+- **Geometry.** `safety.geometry` provides bumper-to-bumper clearance from heading-aware
+  bounding boxes, in-path tests by lateral overlap, the target and the collision
+  partner.
+- **Metrics.** Collision, minimum clearance, minimum valid TTC, minimum time headway, brake
+  response time, maximum deceleration, maximum jerk, time below the critical TTC and the
+  first violation time. TTC handling is defined for non-closing, stationary and lateral
+  cases. Each metric carries a status: valid, lower bound, not applicable or invalid.
+- **Requirements and verdicts.**
+  - Requirements on all of these metrics, judged SATISFIED, VIOLATED or UNDETERMINED.
+  - The oracle settings `configs/safety/eval_v1.json` and the requirement set
+    `configs/safety/requirements_extended.json`.
+  - A run verdict of PASS, FAIL or INVALID, in which missing or invalid data can never
+    pass.
+- **Failure signatures.** `FailureSignature` gains the affected actor and an event
+  pattern.
+- **Plots, CLI and report.**
+  - `telemetry.plots` draws six-panel trace plots.
+  - The CLI `autotrace-ai evaluate` has `--fault`, `--restore`, `--requirements`,
+    `--config` and `--plot`.
+  - The example `safety_metrics_report.py` measures 16 runs.
+- **Interface change.** `SafetyMetricEvaluator.evaluate` now takes a `TelemetryTable` and
+  returns a `SafetyEvaluation` (ADR-032).
+- **Data dictionary.** A section lists every signal with its unit, tier and
+  availability.
+
+Exit criteria:
+
+- every metric has analytically verifiable tests;
+- missing values, short traces, zero time steps and invalid results never pass;
+- measured results exist for nominal and failed runs.
+
+Met: 791 tests pass locally on Windows. Golden scenario hashes and golden run digests are
+unchanged.
+
+Not done in this phase, by design: no files are written (storage is Phase 7); the
+`TelemetryRecorder` protocol still has no implementation, because the table is built
+after the run from the three in-memory records.
+
+## Phase 7: Telemetry storage and fault campaigns
+
+Requirements: FR-04, FR-06 (campaigns). New dependencies: `pandas`, `pyarrow`, `duckdb`.
+
+- Parquet writer and reader for the public result, the telemetry table, the true-state
+  trace, the signal trace, the safety evaluation and the fault label, each tier in its
+  own file.
+- Run manifest with seed, hashes, dependency versions and schema version.
 - DuckDB queries across runs.
+- Campaign runner that sweeps scenarios, seeds and faults to build a stored dataset,
+  with opaque run identifiers, each run judged by the Phase 6 oracle.
 
 Exit criteria: a round-trip test passes; public, true-state and label data are in
-separate files.
-
-## Phase 7: Deterministic safety metrics and fault campaigns
-
-Requirements: FR-05, FR-06 (campaigns). New dependencies: `scipy` if needed.
-
-- `SafetyMetricEvaluator` for collision, minimum distance, time-to-collision and time headway.
-- Construction of the public `FailureSignature` from the results.
-- Campaign runner that sweeps scenarios, seeds and faults to build a stored dataset,
-  with opaque run identifiers.
-
-Exit criteria: every metric has unit tests with hand-calculated expected values; a
-campaign produces a reproducible dataset in which fault labels appear only in the
-ground-truth store.
+separate files; a campaign produces a reproducible dataset in which fault labels appear
+only in the ground-truth store.
 
 ## Phase 8: Blind ML diagnosis
 

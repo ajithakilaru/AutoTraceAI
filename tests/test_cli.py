@@ -1,4 +1,4 @@
-"""Tests for the ``autotrace-ai simulate`` and ``compare`` commands."""
+"""Tests for the ``autotrace-ai simulate``, ``compare`` and ``evaluate`` commands."""
 
 import json
 import runpy
@@ -228,3 +228,84 @@ def test_compare_refuses_an_infeasible_scenario(
     path.write_text(json.dumps(data), encoding="utf-8")
     assert main(["compare", str(path), "--fault", BIAS]) == 2
     assert "not feasible" in capsys.readouterr().err
+
+
+SAFETY_DIR = REPO_ROOT / "configs" / "safety"
+EXTENDED = str(SAFETY_DIR / "requirements_extended.json")
+DELAY = str(FAULT_DIR / "braking_response_delay.json")
+
+
+def test_evaluate_passes_a_nominal_run(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["evaluate", EMERGENCY]) == 0
+    out = capsys.readouterr().out
+    assert "telemetry     : 201 samples at 10 Hz (control period 0.1 s)" in out
+    assert "oracle        : eval_v1" in out
+    assert "  min clearance           : 32.61 m at 9.60 s (lead)" in out
+    assert "  SR-002 min_time_to_collision >= 1.5 s: SATISFIED" in out
+    assert "verdict       : PASS" in out
+    assert "failure mode" not in out
+    assert "fault         :" not in out
+
+
+def test_evaluate_fails_a_faulty_run_and_prints_the_signature(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    plot = tmp_path / "trace.png"
+    assert main(["evaluate", STOP_AND_GO, "--fault", BIAS, "--plot", str(plot)]) == 0
+    out = capsys.readouterr().out
+    assert "fault         : F02 distance_observation_bias, bias +8 m" in out
+    assert "verdict       : FAIL (first violation at 8.10 s)" in out
+    assert "failure mode  : collision, affected actor lead, violated SR-001, SR-003" in out
+    assert "    8.55 s  collision (lead)" in out
+    assert "synthetic fault, a research construct" in out
+    assert plot.read_bytes()[:4] == b"\x89PNG"
+
+
+def test_evaluate_with_another_requirement_set(capsys: pytest.CaptureFixture[str]) -> None:
+    cut_in = str(SCENARIO_DIR / "cut_in.json")
+    assert main(["evaluate", cut_in, "--fault", DELAY]) == 0
+    assert "verdict       : PASS" in capsys.readouterr().out
+    assert main(["evaluate", cut_in, "--fault", DELAY, "--requirements", EXTENDED]) == 0
+    out = capsys.readouterr().out
+    assert "requirements  : set 'extended_v1'" in out
+    assert "SR-005 max_brake_response_time <= 1 s: VIOLATED from 6.30 s (cut_in_vehicle)" in out
+    assert "verdict       : FAIL" in out
+
+
+def test_evaluate_with_other_oracle_settings(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = json.loads((SAFETY_DIR / "eval_v1.json").read_text(encoding="utf-8"))
+    settings |= {"name": "eval_wide", "critical_ttc_s": 6.0}
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    assert main(["evaluate", EMERGENCY, "--config", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "oracle        : eval_wide" in out
+    assert "time below critical TTC : 0.00 s" not in out
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["evaluate"],
+        ["evaluate", EMERGENCY, "--requirements", "missing.json"],
+        ["evaluate", EMERGENCY, "--requirements", BIAS],  # not a requirement set
+        ["evaluate", EMERGENCY, "--config", EMERGENCY],  # not oracle settings
+        ["evaluate", EMERGENCY, "--fault", EMERGENCY],  # not a fault file
+    ],
+)
+def test_evaluate_rejects_invalid_input(
+    arguments: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(arguments) == 2
+    assert "error:" in capsys.readouterr().err
+
+
+def test_safety_report_example_runs() -> None:
+    module = runpy.run_path(str(REPO_ROOT / "examples" / "safety_metrics_report.py"))
+    results = module["run_cases"]([("cut_in_close", "nominal"), ("cut_in", "nominal")])
+    text = module["report"](results)
+    assert "| cut_in_close | FAIL | 6.05 s | 0.00 m |" in text
+    assert "| cut_in | PASS | no | 20.05 m |" in text
+    assert "| cut_in_close | FAIL | 5.30 s | collision | cut_in_vehicle |" in text

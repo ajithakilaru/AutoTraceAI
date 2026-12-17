@@ -22,9 +22,11 @@ passed on Linux (GitHub Actions `ubuntu-latest`, no display) on 2026-12-16.
 | `plot_run`, `plot_pair` | `simulation.plots` | PNG telemetry plot of one run, or of a nominal and a faulty run, evaluated from ground truth. |
 | Scenario builders, feasibility | `scenarios` | Build the three scenario types with optional background traffic; check feasibility. See [below](#scenario-builders-and-feasibility). |
 | `SyntheticFaultInjector`, `run_pair` | `faults` | Fault injection and paired runs, see [faults.md](faults.md). |
-| `autotrace-ai simulate`, `compare` | `cli` | Command line front end. |
+| `autotrace-ai simulate`, `compare`, `evaluate` | `cli` | Command line front end. |
 
-No safety metric is computed yet (Phase 7).
+`simulate` and `compare` report observations only. Safety metrics and the PASS / FAIL /
+INVALID verdict come from `autotrace-ai evaluate`, which runs the deterministic oracle on
+the run's true kinematics; see [safety_metrics.md](safety_metrics.md).
 
 ## Physics rate and control rate
 

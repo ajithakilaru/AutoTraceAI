@@ -7,12 +7,16 @@ patterns with machine learning, tests candidate failure mechanisms by counterfac
 re-simulation, shrinks failing scenarios to minimal reproducers and turns them into
 regression tests.
 
-> **Status: Phase 5 of 15 complete.** The repository contains the project foundation,
-> the validated data schemas, the component interfaces, a HighwayEnv simulation backend,
-> a simulation-only ACC/AEB controller, scenario builders and synthetic fault injection
-> with paired nominal and faulty runs. Telemetry storage, safety metrics, ML, the agent
-> workflow and the dashboard are not implemented, and there are no benchmark results.
-> See the [roadmap](docs/roadmap.md).
+> **Status: Phase 6 of 15 complete.** The repository contains:
+>
+> - the project foundation, the validated data schemas and the component interfaces;
+> - a HighwayEnv simulation backend and a simulation-only ACC/AEB controller;
+> - scenario builders and synthetic fault injection, with paired nominal and faulty runs;
+> - telemetry recording and a deterministic safety oracle that judges each run PASS,
+>   FAIL or INVALID.
+>
+> Telemetry storage, ML, the agent workflow and the dashboard are not implemented yet,
+> and there are no benchmark results. See the [roadmap](docs/roadmap.md).
 
 > **Simulation only.** The controllers in this project exist to produce interesting
 > failures in a simulator. They are not production driving software and must not be
@@ -62,16 +66,33 @@ ground-truth store and is used only to score the diagnosis afterwards.
   controller-observed signals. A fault being active is not a failure: some faulty runs
   stay safe, and one sample scenario collides without any fault. See
   [docs/faults.md](docs/faults.md).
+- **Telemetry recording and a deterministic safety oracle**, with no ML and no LLM.
+  - **Signals.** A 10 Hz telemetry table holds true and observed distance and relative
+    velocity, requested and actual acceleration, controller state, AEB activation,
+    collisions and scenario events.
+  - **Metrics.** Bumper-to-bumper clearance, TTC with defined handling of non-closing,
+    stationary and lateral cases, time headway, brake response time, deceleration,
+    jerk and time below the critical TTC.
+  - **Judgement.** Configurable requirements and a PASS / FAIL / INVALID verdict, in
+    which missing data never passes.
+  - **Output.** Failure signatures and trace plots.
+
+  All thresholds are documented research assumptions. See
+  [docs/safety_metrics.md](docs/safety_metrics.md).
 
 ```bash
 uv run autotrace-ai simulate configs/scenarios/emergency_braking.json --plot data/plots/emergency_braking.png
 uv run autotrace-ai simulate configs/scenarios/cut_in.json --gif data/demo/cut_in.gif
 uv run autotrace-ai compare configs/scenarios/stop_and_go.json --fault configs/faults/distance_observation_bias.json --plot data/plots/F02_stop_and_go.png
+uv run autotrace-ai evaluate configs/scenarios/cut_in_close.json --plot data/plots/cut_in_close.png
+uv run python examples/safety_metrics_report.py
 ```
 
 ![Emergency braking with v1_clean: speed, gap, acceleration and controller state](docs/images/controllers/emergency_braking.png)
 
 ![Stop-and-go, nominal run against a +8 m distance observation bias](docs/images/faults/F02_stop_and_go.png)
+
+![Close cut-in judged FAIL without any fault: TTC below 1.5 s from 5.30 s, collision at 6.05 s](docs/images/safety/cut_in_close.png)
 
 ```python
 from pathlib import Path
@@ -97,9 +118,10 @@ uv run python -m autotrace_ai.data_dictionary   # regenerate docs/data_dictionar
 ## Repository layout
 
 ```
-configs/            project settings, example scenarios, controller tunings and faults
-docs/               requirements, architecture, simulation, controllers, faults, roadmap,
-                    limitations, decisions
+configs/            project settings, example scenarios, controller tunings, faults and
+                    safety evaluation settings
+docs/               requirements, architecture, simulation, controllers, faults, safety
+                    metrics, roadmap, limitations, decisions
 examples/           runnable examples
 src/autotrace_ai/   the package, one subpackage per responsibility
 tests/              pytest suite
@@ -113,6 +135,7 @@ tests/              pytest suite
 - [Simulation](docs/simulation.md): HighwayEnv backend, timing, model limits, demo commands
 - [Controllers](docs/controllers.md): ACC/AEB equations, states, parameters, results and plots
 - [Faults](docs/faults.md): synthetic fault mechanisms, buffers, interventions and observed outcomes
+- [Safety metrics](docs/safety_metrics.md): telemetry signals, metric definitions, verdict rules, thresholds and measured results
 - [Roadmap](docs/roadmap.md): development phases and their status
 - [Limitations](docs/limitations.md): simulation assumptions and research limits
 - [Decisions](docs/decisions.md): architecture decision records
@@ -120,7 +143,7 @@ tests/              pytest suite
 ## Technology
 
 Python 3.11, uv, Pydantic, HighwayEnv, Gymnasium, NumPy, Pillow, matplotlib, Pytest, Ruff
-and mypy today. Planned, phase by phase: Pandas, SciPy, DuckDB and Parquet, scikit-learn,
+and mypy today. Planned, phase by phase: Pandas, DuckDB and Parquet, scikit-learn,
 LangGraph, Streamlit and Plotly, with PyTorch as an optional research extension.
 
 ## License

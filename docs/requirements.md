@@ -4,9 +4,14 @@ Each requirement has an identifier, the roadmap phase that delivers it, and acce
 criteria that can be checked by a test or an inspection. Phases are defined in
 [roadmap.md](roadmap.md).
 
-Status on 2026-12-17: FR-01, FR-02 (longitudinal part), FR-14, FR-15, FR-16, NFR-02, NFR-04,
-NFR-06, NFR-07 and NFR-08 are met, and NFR-01 is met as far as hashing and the lock file go. Everything
-else is planned.
+Status on 2026-12-17: these are met:
+
+- FR-01, FR-02 (longitudinal part), FR-03 and FR-05;
+- FR-06 except the campaigns (AC9);
+- FR-14 to FR-17;
+- NFR-02, NFR-03, NFR-04, NFR-06, NFR-07 and NFR-08.
+
+NFR-01 is met as far as hashing and the lock file go. Everything else is planned.
 
 ## Terms
 
@@ -47,27 +52,58 @@ The system shall provide controllers that drive the ego vehicle in simulation.
 The system shall record time-stamped telemetry for every run.
 
 - AC1: Every record conforms to a versioned Pydantic schema.
-- AC2: Public data, true kinematics and fault labels are written to separate files.
-- AC3: Every run has a manifest holding the seed, configuration hash, dependency
-  versions and schema version.
+- AC2: Signals are sampled at a documented fixed frequency: the control rate. Only the
+  last interval of a collision run may be shorter.
+- AC3: The record covers the following:
+  - timestamp;
+  - ego and target positions and velocities;
+  - true and observed relative distance and velocity;
+  - requested and actual acceleration;
+  - controller state;
+  - AEB activation;
+  - collisions and scenario events.
+- AC4: The public result, the true-state trace and the signal trace are cross-checked;
+  an inconsistent run is not recorded and is judged INVALID.
+- AC5: The data dictionary lists the unit, definition, visibility tier and availability
+  of every signal.
+- AC6: Run metadata holds the seed, configuration and scenario hashes and the dependency
+  versions.
 
-### FR-04 Telemetry storage and query (Phase 6)
+### FR-04 Telemetry storage and query (Phase 7)
 
 The system shall store telemetry as Parquet and query it with DuckDB.
 
 - AC1: A recorded run read back from Parquet equals what was written.
 - AC2: A query across several runs returns results without loading all runs into memory.
+- AC3: Public data, true kinematics and fault labels are written to separate files.
+- AC4: Every stored run has a manifest holding the seed, configuration hash, dependency
+  versions and schema version.
 
-### FR-05 Deterministic safety metrics (Phase 7)
+### FR-05 Deterministic safety metrics (Phase 6)
 
 The system shall compute safety metrics and detect failures deterministically.
 
-- AC1: Collision, minimum distance, time-to-collision and time headway are computed from
-  true kinematics, each covered by unit tests with hand-calculated values.
+- AC1: These metrics are computed from true kinematics, each covered by tests with
+  analytically derived values:
+  - collision;
+  - minimum bumper-to-bumper clearance;
+  - minimum valid TTC;
+  - minimum time headway;
+  - brake response time;
+  - maximum deceleration;
+  - maximum jerk;
+  - time below the critical TTC;
+  - first violation time.
 - AC2: The same run always produces the same metrics and failure verdicts.
 - AC3: The safety package imports no ML and no LLM library and reads no fault label.
-- AC4: A failed run yields a public failure signature that contains no true distance or
-  true relative speed.
+- AC4: A failed run yields a public failure signature with violation type, affected
+  actor and event pattern. It contains no true distance or true relative speed.
+- AC5: TTC is defined for non-closing, stationary and lateral cases, and clearance is
+  measured bumper to bumper.
+- AC6: Requirements and oracle settings are configurable, and every threshold is
+  documented as a research assumption.
+- AC7: A run is judged PASS, FAIL or INVALID. Missing values, short traces, zero time
+  steps and invalid simulation results never produce PASS.
 
 ### FR-06 Fault injection (Phase 5; campaigns in Phase 7)
 

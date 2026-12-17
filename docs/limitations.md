@@ -6,10 +6,13 @@ in every phase.
 
 ## Project status
 
-- On 2026-12-17 scenarios can be built, simulated in HighwayEnv with the
-  simulation-only ACC/AEB controller, and run in nominal and fault-injected pairs. No
-  safety metrics are computed yet (Phase 7), and runs are kept in memory only (storage in
-  Phase 6).
+- On 2026-12-17 the following work:
+  - scenarios can be built;
+  - they can be simulated in HighwayEnv with the simulation-only ACC/AEB controller;
+  - runs can be made in nominal and fault-injected pairs;
+  - runs can be judged PASS, FAIL or INVALID by the deterministic safety oracle.
+
+  Runs and evaluations are kept in memory only; storage comes in Phase 7.
 - The three original example scenarios complete nominally with the v1_clean tuning; a
   constant-speed ego collides in all three. Every sample fault configuration has been run.
   Collisions occur with F01 1.5 s, F02 +8 m and F03 2.0 s in specific scenarios. One
@@ -115,10 +118,46 @@ in every phase.
 - **Fault does not mean failure, and failure does not mean fault.** Some active faults
   make a run safer (negative F02 bias). F01 with 0.3 to 1.0 s enlarges the smallest gap
   in stop-and-go. A scenario can fail with no fault (`cut_in_close`).
-- **No safety verdicts yet.** "Collision" and "smallest true gap" in this phase are
-  observations. Requirement violations are judged in Phase 7.
+- **Verdicts ignore the fault.** Since Phase 6 the oracle judges every run from true
+  kinematics against its requirements. Whether a fault was injected plays no part:
+  measured results are in [safety_metrics.md](safety_metrics.md#measured-results).
 - **Narrow generalisation.** A diagnosis method tuned on these fault families may not
   generalise to faults outside them.
+
+## Safety evaluation
+
+Definitions are in [safety_metrics.md](safety_metrics.md).
+
+- **Thresholds are research assumptions.** The settings of `eval_v1` (critical TTC
+  1.5 s, closing-speed floor 0.1 m/s, headway speed floor 1 m/s, brake stimulus 2 m/s²,
+  brake response 0.5 m/s²) and the requirement thresholds were chosen by the developer
+  for this simulator. They are not from a standard and not validated for any vehicle.
+  Other values change which runs pass.
+- **Surrogate measures.** TTC assumes constant speeds and ignores accelerations. Time
+  headway, clearance and exposure time are surrogates for risk, not measures of harm.
+  Collisions have no severity.
+- **Box geometry.** Footprints are axis-aligned bounding boxes of the rotated vehicle
+  rectangles, which are conservative by up to about 0.6 m during a lane change. Only a
+  straight road is supported.
+- **Oracle target and sensor lead differ.** The oracle uses footprint overlap; the
+  sensor uses the lane of the vehicle's centre. The oracle can therefore see a cut-in
+  conflict before the controller can. This is intended, but it should be kept in mind
+  when reading brake response times.
+- **Brake response is one definition.** It is measured from a true stimulus (the target
+  braking at 2 m/s² or more, or a new closing target) to the ego's actual deceleration
+  reaching 0.5 m/s². A run that ends first gives a lower bound.
+- **Jerk includes artefacts.** The arrival at standstill, where the adapter's speed floor
+  ends braking within one step, and the AEB step both produce large jerk values
+  (45–80 m/s³ in emergency braking). No sample requirement limits jerk.
+- **Time resolution.** Metrics are evaluated at the control period (0.1 s), with a
+  shorter last interval in collision runs. Extremes between samples are missed.
+- **Only the ego is judged.** Conflicts between other actors are not evaluated.
+- **The oracle package loads the fault schema module.** The safety and telemetry modules
+  import nothing from `faults` or `ground_truth.faults`, which the static boundary test
+  enforces. However, importing any `ground_truth` submodule runs the package's
+  `__init__`, which re-exports the fault label models. So `ground_truth.faults` is
+  loaded, but never read, when the oracle is imported. The runtime boundary test
+  therefore checks only that the fault injection package `faults` is not loaded.
 
 ## Diagnosis and machine learning
 
@@ -156,7 +195,8 @@ in every phase.
 
 - The project is not a safety case. It does not implement or claim compliance with
   ISO 26262, ISO 21448 (SOTIF), UL 4600 or any other standard.
-- Safety metrics such as time-to-collision are simplified surrogate measures.
+- Safety metrics such as time-to-collision are simplified surrogate measures. A PASS
+  means only that the configured requirements held in this simulator for this run.
 
 ## Reproducibility
 

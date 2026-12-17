@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "name": "extended_v1",
+  "description": "Research requirement set over more metrics than the scenarios' own. Every threshold is a project-specific research assumption; see docs/safety_metrics.md.",
+  "requirements": [
+    {
+      "requirement_id": "SR-001",
+      "description": "The ego shall not collide with any vehicle.",
+      "metric": "no_collision"
+    },
+    {
+      "requirement_id": "SR-002",
+      "description": "Time-to-collision shall stay at or above 1.5 s.",
+      "metric": "min_time_to_collision",
+      "threshold": 1.5,
+      "unit": "s"
+    },
+    {
+      "requirement_id": "SR-003",
+      "description": "The clearance to the vehicle ahead in the ego's path shall stay at or above 2 m.",
+      "metric": "min_distance",
+      "threshold": 2.0,
+      "unit": "m"
+    },
+    {
+      "requirement_id": "SR-004",
+      "description": "Time headway shall stay at or above 0.6 s.",
+      "metric": "min_time_headway",
+      "threshold": 0.6,
+      "unit": "s"
+    },
+    {
+      "requirement_id": "SR-005",
+      "description": "The ego shall start braking within 1.0 s of a braking stimulus.",
+      "metric": "max_brake_response_time",
+      "threshold": 1.0,
+      "unit": "s"
+    },
+    {
+      "requirement_id": "SR-006",
+      "description": "Time-to-collision shall be below 1.5 s for at most 0.5 s in total.",
+      "metric": "max_time_below_critical_ttc",
+      "threshold": 0.5,
+      "unit": "s"
+    }
+  ]
+}

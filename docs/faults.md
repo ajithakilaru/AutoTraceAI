@@ -176,7 +176,8 @@ time the signals and the vehicle states differed. It makes no safety verdict.
 
 - **No fault run is marked as failed.** `ExperimentGroundTruth` records which fault was
   configured, never an outcome. Whether a safety requirement was violated is decided
-  later (Phase 7) by the deterministic safety oracle, from true kinematics alone.
+  separately by the deterministic safety oracle (Phase 6), from true kinematics alone;
+  see [safety_metrics.md](safety_metrics.md).
 - **Fault activation and requirement violation are separate.** F02 with −8 m is active
   from 0 s in stop-and-go, and the run keeps a *larger* gap than the nominal run.
 - **Runs can fail without a fault.** `configs/scenarios/cut_in_close.json` collides at
@@ -232,8 +233,8 @@ Fault run of each pair (`autotrace-ai compare configs/scenarios/<scenario>.json 
 | cut_in | F02 +8 m | completed | 20.05 m | none | 20.05 m |
 
 The mild F02 run stays at 0.96 m, below the 1 m threshold of SR-003 in that scenario,
-without a collision. Whether that counts as a violation is for the safety oracle to
-decide (Phase 7).
+without a collision. The safety oracle (Phase 6) judges it FAIL on SR-003 alone; see
+[safety_metrics.md](safety_metrics.md#measured-results).
 
 When the fault first had an effect (`compare`'s "first effect" line):
 

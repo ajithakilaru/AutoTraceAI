@@ -209,6 +209,41 @@ def test_failure_signature_is_valid() -> None:
     assert make_signature().violated_requirement_ids == ("SR-001", "SR-002")
 
 
+def test_failure_signature_with_event_pattern_is_valid() -> None:
+    signature = make_signature(
+        affected_actor_id="lead",
+        event_pattern=[
+            {"time_s": 5.0, "kind": "scenario_event", "actor_id": "lead", "detail": "speed_change"},
+            {"time_s": 5.9, "kind": "aeb_activated"},
+            {
+                "time_s": 7.4,
+                "kind": "requirement_violation",
+                "actor_id": "lead",
+                "detail": "min_time_to_collision",
+                "requirement_id": "SR-002",
+            },
+            {
+                "time_s": 9.5,
+                "kind": "requirement_violation",
+                "actor_id": "lead",
+                "detail": "no_collision",
+                "requirement_id": "SR-001",
+            },
+            {"time_s": 9.5, "kind": "collision", "actor_id": "lead"},
+        ],
+    )
+    assert [event.kind.value for event in signature.event_pattern][-1] == "collision"
+
+
+def _violation(time_s: float, requirement_id: str) -> JsonDict:
+    return {
+        "time_s": time_s,
+        "kind": "requirement_violation",
+        "detail": "no_collision",
+        "requirement_id": requirement_id,
+    }
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
@@ -219,6 +254,10 @@ def test_failure_signature_is_valid() -> None:
         {"peak_deceleration_mps2": -8.0},
         {"first_violation_time_s": -0.1},
         {"min_distance_m": 0.4},  # true distances are not part of the public signature
+        {"event_pattern": [_violation(8.0, "SR-001"), _violation(7.0, "SR-002")]},  # order
+        {"event_pattern": [_violation(7.0, "SR-001")]},  # SR-002 has no violation event
+        {"event_pattern": [{"time_s": 1.0, "kind": "collision", "requirement_id": "SR-001"}]},
+        {"affected_actor_id": "Lead"},
     ],
 )
 def test_invalid_failure_signature_is_rejected(overrides: JsonDict) -> None:
@@ -333,24 +372,38 @@ def test_safety_metric_result_is_valid() -> None:
         {
             "requirement_id": "SR-003",
             "metric": "min_distance",
-            "satisfied": False,
+            "status": "violated",
+            "threshold": 2.0,
             "value": 0.4,
             "unit": "m",
             "first_violation_time_s": 7.4,
+            "actor_id": "lead",
         }
     )
     SafetyMetricResult.model_validate(
-        {"requirement_id": "SR-001", "metric": "no_collision", "satisfied": True}
+        {"requirement_id": "SR-001", "metric": "no_collision", "status": "satisfied"}
+    )
+    SafetyMetricResult.model_validate(
+        {
+            "requirement_id": "SR-002",
+            "metric": "min_time_to_collision",
+            "status": "satisfied",
+            "threshold": 1.5,
+            "unit": "s",
+            "note": "not applicable: no closing target",
+        }
     )
 
 
 @pytest.mark.parametrize(
     "fields",
     [
-        {"satisfied": False},
-        {"satisfied": True, "first_violation_time_s": 3.0},
-        {"satisfied": True, "value": 2.5},
-        {"satisfied": True, "unit": "m"},
+        {"status": "violated"},
+        {"status": "satisfied", "first_violation_time_s": 3.0},
+        {"status": "undetermined", "first_violation_time_s": 3.0},
+        {"status": "satisfied", "value": 2.5},
+        {"status": "satisfied", "threshold": 2.0},
+        {"satisfied": True},  # the boolean field was replaced by a three-valued status
     ],
 )
 def test_inconsistent_safety_metric_result_is_rejected(fields: JsonDict) -> None:

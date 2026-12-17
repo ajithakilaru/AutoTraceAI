@@ -475,3 +475,189 @@ and perceived observation and the commanded and applied action) is returned in
 Consequences: The trace digest still covers true kinematics only, so the golden runs
 were unchanged by this phase. Storage (Phase 6) will write the signal trace as its own
 private file.
+
+## ADR-027: Telemetry recording and safety evaluation brought forward to Phase 6
+
+Date: 2026-12-17. Status: Accepted. Changes the order of the roadmap; phase count stays 15.
+
+Context: The next requested phase is telemetry recording and deterministic safety
+evaluation, before storage. Evaluation needs only the in-memory records of a run, all of
+which exist since Phase 5.
+
+Decision: Phase 6 becomes "Telemetry recording and deterministic safety evaluation".
+Telemetry storage moves from 6 to 7 and joins the fault campaigns, which were already in
+Phase 7. Phases 8 to 15 keep their numbers. ADRs written earlier keep the numbers that
+were valid when they were written.
+
+Consequences: FR-03 and FR-05 are Phase 6; FR-04 and the campaigns of FR-06 are
+Phase 7. The manifest and file-separation criteria moved from FR-03 to FR-04. Runs and
+evaluations stay in memory until Phase 7.
+
+## ADR-028: The telemetry table is ground truth
+
+Date: 2026-12-17. Status: Accepted.
+
+Context: The phase asks for true and observed distance and relative velocity, positions
+of ego and target, and the actual acceleration in one time series. The public
+`TelemetrySample` deliberately lacks the true values: their difference from the observed
+values would reveal an observation fault.
+
+Decision:
+
+- **Private table.** `TelemetryTable` (one `TelemetryRow` per control step) lives in
+  `ground_truth.telemetry` and is built after the run by `telemetry.build_telemetry`
+  from the public result, the true-state trace and the signal trace. The three records
+  are cross-checked first.
+- **Field metadata.** Each field carries a visibility tier (public or ground truth) and
+  an availability rule in its JSON schema metadata. The data dictionary renders both.
+- **No recorder yet.** The `TelemetryRecorder` protocol stays unimplemented: the table is
+  derived from the three records, so a per-step recorder would add nothing until
+  storage exists.
+
+Consequences:
+
+- Blind code cannot import the table.
+- The trace digest and the golden runs are unchanged.
+- Fault labels are not in the table, so the oracle remains label-free.
+
+## ADR-029: Target and clearance from heading-aware boxes and lateral overlap
+
+Date: 2026-12-17. Status: Accepted.
+
+Context: The controller's sensor treats a vehicle as the lead once its centre is in the
+ego lane, and centre-to-centre distance overstates the gap by half of both vehicle
+lengths. An oracle with the same simplifications could not see a cut-in conflict before
+the sensor does, and would rate gaps as several metres larger than they are.
+
+Decision:
+
+- **Footprint.** Each vehicle's footprint is the axis-aligned bounding box of its
+  rotated rectangle.
+- **In path.** A vehicle is in the ego's path when the boxes overlap across the road by
+  more than `lateral_overlap_margin_m` (0 m).
+- **Target.** The target is the in-path vehicle ahead with the smallest clearance; on a
+  tie, the smaller id.
+- **Clearance.** Clearance is bumper to bumper and signed.
+- **Collision partner.** The partner of a collision is the actor whose box is closest to
+  the ego's box.
+
+Consequences:
+
+- **Earlier conflicts.** In `cut_in_close` the oracle finds the conflict at 5.30 s, 0.3 s
+  before the sensor reports a lead.
+- **Conservative boxes.** During a lane change a box is up to about 0.6 m larger than
+  the rectangle.
+- **Background traffic.** Background traffic in adjacent lanes is never the target.
+
+## ADR-030: Metric definitions: TTC, time headway, brake response, jerk and exposure
+
+Date: 2026-12-17. Status: Accepted.
+
+Context: TTC is undefined when vehicles do not close, and naive implementations return
+infinity, a negative value or a huge number. Headway diverges at standstill. "Brake
+response time" and "jerk" have several reasonable definitions.
+
+Decision:
+
+- **TTC.**
+  - `d / c` for closing speed `c > 0.1 m/s`.
+  - `0` for `d ≤ 0`.
+  - Undefined for no target, a non-closing or slowly closing target, and both
+    vehicles stationary.
+  - Undefined samples are skipped, never replaced by infinity.
+- **Time headway.** `max(d, 0) / v_ego` for `v_ego ≥ 1 m/s`.
+- **Brake response.**
+  - The stimulus is the target starting to brake at 2 m/s² or more, or a new closing
+    target in the path.
+  - The response is the ego's actual deceleration reaching 0.5 m/s².
+  - The worst episode counts. An unanswered stimulus is a lower bound.
+- **Jerk.** A central difference of consecutive mean accelerations, from the third
+  sample.
+- **Exposure.** The time below the critical TTC holds each sample's condition until the
+  next sample.
+- **Settings.** All settings are one `SafetyEvaluationConfig` (`eval_v1`) with a hash,
+  documented as research assumptions.
+
+Consequences: Every metric is a plain function with analytic tests. The definitions are
+choices; other definitions would give other numbers. The jerk includes the arrival at
+standstill, which dominates the maximum in emergency braking.
+
+## ADR-031: Three-valued requirement status and a verdict that missing data cannot pass
+
+Date: 2026-12-17. Status: Accepted.
+
+Context: A metric can be missing (no target), unmeasurable (bad data) or only bounded
+(censored brake response). A boolean "satisfied" would have to guess in each case, and
+a wrong guess could turn missing data into a pass.
+
+Decision:
+
+- **Metric status.** Metrics carry `valid`, `lower_bound`, `not_applicable` or
+  `invalid`.
+- **Requirement status.** Requirements are SATISFIED, VIOLATED or UNDETERMINED:
+  - not applicable satisfies, with a note;
+  - invalid is undetermined;
+  - a lower bound violates only if it already exceeds the limit, otherwise it is
+    undetermined.
+- **Verdict.**
+  - Unjudgeable data gives INVALID.
+  - Otherwise, any violation gives FAIL.
+  - Otherwise, any undetermined requirement, or no requirement at all, gives INVALID.
+  - Otherwise, PASS.
+- **Grid tolerance.** Time metrics on the physics grid compare with a 1e-9 s tolerance.
+
+Consequences:
+
+- A FAIL is reported even when other requirements are undetermined, because one
+  violation is enough.
+- A PASS requires every requirement to be positively satisfied.
+- A faulty run can pass and a nominal run can fail.
+
+## ADR-032: SafetyMetricResult status and a new SafetyMetricEvaluator signature
+
+Date: 2026-12-17. Status: Accepted. Changes a private schema and an interface defined in
+Phase 2.
+
+Context: The Phase 2 `SafetyMetricResult` had a boolean `satisfied`, and the
+`SafetyMetricEvaluator` protocol took the public result and the trace and returned one
+result per requirement. Neither can express an undetermined requirement, nor return the
+metrics and the verdict together.
+
+Decision:
+
+- **Result schema.** `SafetyMetricResult` moves from `ground_truth.reference` to
+  `ground_truth.evaluation`. `satisfied` is replaced by `status`, and the result gains
+  `unit`, `first_violation_time_s`, `actor_id` and `note`.
+- **Protocol.** `SafetyMetricEvaluator.evaluate(table, requirements)` returns a
+  `SafetyEvaluation` with metrics, requirement results, verdict, invalid reasons and
+  the settings hash.
+- **Schema version.** It stays at 1, because nothing had been persisted with the old
+  model.
+
+Consequences: Code written against the Phase 2 protocol must change; within this
+repository, only the interface tests did. The protocol now takes the table, so an
+evaluator never re-derives geometry from the raw trace.
+
+## ADR-033: Failure signature carries the affected actor and an event pattern
+
+Date: 2026-12-17. Status: Accepted.
+
+Context: The phase asks for failure signatures with violation type, affected actor and
+event pattern, for later diagnosis. The signature is public, so it must not carry true
+distances or speeds.
+
+Decision:
+
+- **New fields.** `FailureSignature` gains `affected_actor_id` and `event_pattern`: up to
+  500 time-ordered `SignatureEvent`s.
+- **Event kinds.** Scenario event, controller state change, AEB activated or released,
+  requirement violation, collision.
+- **Failure mode.** The failure mode is the most severe violated metric, ranked by
+  `FailureMode.severity_rank`. New modes cover brake response, critical-TTC exposure,
+  deceleration and jerk violations.
+
+Consequences:
+
+- The blind side sees what happened and when, but not how close it was.
+- As before, violation times derive from true kinematics; this is documented in
+  limitations.

@@ -25,9 +25,16 @@ from autotrace_ai.ground_truth import (
     FaultConfig,
     FaultType,
     GroundTruthTrace,
+    MetricStatus,
+    MetricValue,
+    RequirementStatus,
+    SafetyEvaluation,
     SafetyMetricResult,
+    SafetyMetrics,
     SignalSample,
     SignalTrace,
+    TelemetryRow,
+    TelemetryTable,
     WorldState,
 )
 from autotrace_ai.schemas import (
@@ -43,11 +50,15 @@ from autotrace_ai.schemas import (
     FailureSignature,
     Intervention,
     LaneChangeEvent,
+    RequirementSet,
+    SafetyEvaluationConfig,
     SafetyMetric,
     SafetyRequirement,
     ScenarioConfig,
     ScenarioEvent,
     ScenarioType,
+    SignatureEvent,
+    SignatureEventKind,
     SimulationConfig,
     SimulationResult,
     SpeedChangeEvent,
@@ -57,6 +68,7 @@ from autotrace_ai.schemas import (
     Unit,
     VehicleConfig,
     VehicleObservation,
+    Verdict,
     unit_of,
 )
 
@@ -73,6 +85,8 @@ PUBLIC_MODELS: Final[tuple[type[BaseModel], ...]] = (
     ControllerConfig,
     ControllerParameters,
     SafetyRequirement,
+    RequirementSet,
+    SafetyEvaluationConfig,
     VehicleObservation,
     ControllerAction,
     ControllerStatus,
@@ -81,6 +95,7 @@ PUBLIC_MODELS: Final[tuple[type[BaseModel], ...]] = (
     ExperimentMetadata,
     SimulationResult,
     FailureSignature,
+    SignatureEvent,
     Intervention,
 )
 
@@ -93,7 +108,12 @@ PRIVATE_MODELS: Final[tuple[type[BaseModel], ...]] = (
     GroundTruthTrace,
     SignalSample,
     SignalTrace,
+    TelemetryRow,
+    TelemetryTable,
+    MetricValue,
+    SafetyMetrics,
     SafetyMetricResult,
+    SafetyEvaluation,
 )
 
 ENUMS: Final[tuple[type[Enum], ...]] = (
@@ -103,6 +123,10 @@ ENUMS: Final[tuple[type[Enum], ...]] = (
     TerminationReason,
     ControllerState,
     FailureMode,
+    SignatureEventKind,
+    Verdict,
+    MetricStatus,
+    RequirementStatus,
     FaultType,
     Component,
 )
@@ -139,6 +163,8 @@ All quantities are in SI units. The unit is part of the field name:
 | `_per_s` | 1/s | controller gain |
 | `_per_s2` | 1/s² | controller gain |
 
+Enumerations spell units in ASCII: `Unit` has the values `m`, `s`, `m/s^2` and `m/s^3`.
+
 Because unknown fields are rejected, a file that uses another unit, for example
 `initial_speed_kph`, fails validation instead of being misread. The value ranges in
 the tables below also catch most unit mistakes: a speed of 108, meant as km/h, is
@@ -170,11 +196,17 @@ the metric: `threshold` and `value`, whose unit is given by the neighbouring `un
 |---|---|---|
 | Public | `autotrace_ai.schemas` | Every component, including blind diagnosis. |
 | True state and signals | `autotrace_ai.ground_truth.reference` | Execution loop, safety oracle. |
+| Telemetry table | `autotrace_ai.ground_truth.telemetry` | Execution layer, safety oracle. |
+| Safety evaluation | `autotrace_ai.ground_truth.evaluation` | Execution layer, evaluator. |
 | Fault labels | `autotrace_ai.ground_truth.faults` | Fault injection, offline scoring. |
 
 `Intervention` is public: it names components, never a fault, so a blind
 counterfactual may request one. `SignalSample` pairs the true and the perceived
-observation, and the commanded and the applied command, so it is ground truth.
+observation, and the commanded and the applied command, so it is ground truth. The
+`TelemetryTable` puts true and observed signals side by side, and the metric values of
+a `SafetyEvaluation` are true distances and times, so both are ground truth. A blind
+component learns about a failure only through the public `FailureSignature`, and
+`Verdict` and `SafetyEvaluationConfig` are public too.
 
 ### Hashing
 
@@ -188,7 +220,8 @@ configuration and is private.
 
 `autotrace_ai.schemas.io` reads and writes every model as UTF-8 JSON
 (`load_json`, `save_json`, `from_json`, `to_json`, `load_scenario`). Example files
-are in `configs/scenarios/`, `configs/controllers/` and `configs/faults/`. Scenarios
+are in `configs/scenarios/`, `configs/controllers/`, `configs/faults/` and
+`configs/safety/`. Scenarios
 can also be built in code with `autotrace_ai.scenarios`.
 
 ### Cross-field validation
@@ -198,9 +231,13 @@ Beyond the per-field ranges in the tables, these rules are checked:
 - **VehicleConfig**: the initial speed does not exceed the maximum speed.
 - **SimulationConfig**: the control period is a whole multiple of the time step, and
   the duration is a whole multiple of the control period.
-- **SafetyRequirement**: `no_collision` has no threshold; distance thresholds are in
-  metres (at most 100), time-to-collision in seconds (at most 10) and time headway in
-  seconds (at most 5).
+- **SafetyRequirement**: `no_collision` has no threshold; every other metric needs a
+  threshold in its unit: `min_distance` in m (at most 100), `min_time_to_collision` in
+  s (at most 10), `min_time_headway` in s (at most 5), `max_brake_response_time` in s
+  (at most 10), `max_deceleration` in m/s^2 (at most 15), `max_jerk` in m/s^3 (at most
+  500), `max_time_below_critical_ttc` in s (at most 300). `min_*` metrics are lower
+  limits, `max_*` metrics upper limits.
+- **RequirementSet**: requirement identifiers are unique; stored sorted.
 - **ScenarioConfig**:
   - actor and requirement identifiers are unique;
   - every vehicle starts in an existing lane and is narrower than the lane;
@@ -231,8 +268,21 @@ Beyond the per-field ranges in the tables, these rules are checked:
 - **Intervention**: each component at most once; stored sorted.
 - **SignalTrace**: step indices are consecutive from 0 and times increase strictly.
 - **WorldState**: the ego state is named `ego` and actor identifiers are unique.
-- **SafetyMetricResult**: a violation time is present exactly when the requirement is
-  not satisfied; value and unit are given together.
+- **SafetyMetricResult**: a violation time is present exactly when the status is
+  `violated`; a value or threshold needs its unit.
+- **FailureSignature**: the event pattern is in time order, and its requirement
+  violations name exactly the violated requirements.
+- **SignatureEvent**: `requirement_id` is set exactly for requirement violations.
+- **TelemetryRow**: the target values are all present exactly when there is a target;
+  observed lead values exactly when a lead is detected; ideal values together;
+  controller state and AEB flag together; a collision partner only with a collision.
+- **TelemetryTable**: step indices are consecutive from 0 and times increase strictly.
+- **MetricValue**: a value is present exactly for the statuses `valid` and
+  `lower_bound`.
+- **SafetyMetrics**: a collision time is present exactly when there is a collision.
+- **SafetyEvaluation**: the verdict is `fail` exactly when a requirement is violated;
+  `pass` needs metrics, at least one requirement and every requirement satisfied;
+  `invalid` needs a reason; the first violation time is the earliest of the results.
 """
 
 
@@ -312,10 +362,44 @@ def _enum_section(enum: type[Enum]) -> str:
     return f"### {enum.__name__}\n\n{_first_paragraph(enum.__doc__)}\n\nValues: {values}\n"
 
 
+_SIGNALS_INTRO: Final = """\
+## Telemetry signals
+
+`TelemetryTable` holds one `TelemetryRow` per control step, so signals are sampled at
+the control rate `1 / control_period_s`: 10 Hz in every sample scenario. A collision
+ends a run at the physics step where it is detected, so the last interval of a
+collision run can be shorter, by whole physics steps (0.05 s in the samples). The table
+is built by `autotrace_ai.telemetry.recording.build_telemetry`.
+
+*Tier* says whether the same value is also on the public channel (`SimulationResult`)
+or only in ground truth. *Availability* says when the value is present; otherwise it is
+null. The *target* is the nearest vehicle ahead in the ego's path, from true geometry;
+the *lead* is what the controller's lane-based sensor reports. Definitions of the
+geometry and of every safety metric are in `docs/safety_metrics.md`.
+
+| Signal | Unit | Tier | Availability | Definition |
+|---|---|---|---|---|
+"""
+
+
+def _signal_section() -> str:
+    lines = []
+    for name, field in TelemetryRow.model_fields.items():
+        extra = field.json_schema_extra
+        if not isinstance(extra, dict):
+            raise TypeError(f"TelemetryRow.{name} has no tier and availability")
+        lines.append(
+            f"| `{name}` | {unit_of(name) or '-'} | {extra['tier']} | {extra['availability']} "
+            f"| {field.description or ''} |"
+        )
+    return _SIGNALS_INTRO + "\n".join(lines) + "\n"
+
+
 def render() -> str:
     """Return the complete data dictionary as Markdown text."""
     sections = [
         _HEADER,
+        _signal_section(),
         "## Public schemas\n\nReadable by every component.\n",
         *(_model_section(model) for model in PUBLIC_MODELS),
         "## Private ground-truth schemas\n\n"

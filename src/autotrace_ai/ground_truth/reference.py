@@ -1,4 +1,4 @@
-"""True simulator state and the safety results computed from it.
+"""True simulator state and the controller signals before and after the fault layer.
 
 This is reference data for the safety oracle. It carries no fault label, but it does
 carry true distances and speeds, and comparing those with the observed values would
@@ -17,7 +17,6 @@ from autotrace_ai.schemas.base import (
     RunId,
     StrictModel,
 )
-from autotrace_ai.schemas.safety import RequirementId, SafetyMetric, Unit
 from autotrace_ai.schemas.telemetry import ControllerAction, VehicleObservation
 
 
@@ -120,32 +119,4 @@ class SignalTrace(StrictModel):
         for previous, current in zip(self.samples, self.samples[1:], strict=False):
             if current.time_s <= previous.time_s:
                 raise ValueError("sample time_s must increase strictly")
-        return self
-
-
-class SafetyMetricResult(StrictModel):
-    """Outcome of one safety requirement for one run, computed from true kinematics."""
-
-    requirement_id: RequirementId = Field(description="Requirement that was evaluated.")
-    metric: SafetyMetric = Field(description="Metric of the requirement.")
-    satisfied: bool = Field(description="Whether the requirement held for the whole run.")
-    value: float | None = Field(
-        default=None,
-        description="Worst value of the metric over the run, in `unit`. Null if the "
-        "metric has no value, for example no_collision.",
-    )
-    unit: Unit | None = Field(default=None, description="SI unit of `value`.")
-    first_violation_time_s: float | None = Field(
-        default=None,
-        ge=0.0,
-        le=MAX_SCENARIO_DURATION_S,
-        description="Time of the first violation. Null if satisfied.",
-    )
-
-    @model_validator(mode="after")
-    def _check_consistency(self) -> Self:
-        if self.satisfied != (self.first_violation_time_s is None):
-            raise ValueError("first_violation_time_s must be set exactly when not satisfied")
-        if (self.value is None) != (self.unit is None):
-            raise ValueError("value and unit must be given together")
         return self

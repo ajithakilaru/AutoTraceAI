@@ -1,4 +1,12 @@
-"""Telemetry schemas and recording, split into observable and ground-truth channels.
+"""Telemetry recording: run metadata, the fixed-rate telemetry table and trace plots.
 
-Not implemented yet: planned for roadmap phase 6 (see ``docs/roadmap.md``).
+* :mod:`autotrace_ai.telemetry.metadata`: run metadata with dependency versions, and
+  the public :class:`~autotrace_ai.schemas.SimulationResult` of a run.
+* :mod:`autotrace_ai.telemetry.recording`: consistency checks of a run's records and
+  the :class:`~autotrace_ai.ground_truth.TelemetryTable`, one row per control step.
+* :mod:`autotrace_ai.telemetry.plots`: plots of a telemetry table with its safety
+  evaluation.
+
+The table holds true and observed signals side by side and is therefore ground truth.
+Writing runs to disk is roadmap phase 7 (see ``docs/roadmap.md``).
 """

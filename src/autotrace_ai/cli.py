@@ -8,12 +8,18 @@ Commands:
 * ``compare``: run one scenario twice with the same seed, nominally and with a
   synthetic fault, and print what each run did. Optionally restore components to
   nominal in the fault run and write a comparison plot.
+* ``evaluate``: run one scenario, optionally with a synthetic fault, record its
+  telemetry and judge it with the deterministic safety oracle: metrics, requirement
+  outcomes, the verdict pass, fail or invalid, and the failure signature. Optionally
+  write a trace plot.
 
-``compare`` is an operator tool of the execution layer: it reads a fault configuration
-and prints it. Its output is ground truth and must not be fed to a blind diagnosis.
+``compare`` and ``evaluate`` are operator tools of the execution layer: they read a
+fault configuration and print true values. Their output is ground truth and must not
+be fed to a blind diagnosis.
 
-Exit codes: 0 when the simulation ran (a collision is a valid outcome), 1 when the
-simulator failed, 2 for invalid input, including an infeasible scenario.
+Exit codes: 0 when the simulation ran and was judged (a collision or a fail verdict is
+a valid outcome), 1 when the simulator failed (the run is then invalid), 2 for invalid
+input, including an infeasible scenario.
 """
 
 import argparse
@@ -31,20 +37,28 @@ from autotrace_ai.faults.experiment import (
     ObservedBehaviour,
     PairComparison,
     compare,
+    run_experiment,
     run_pair,
 )
-from autotrace_ai.ground_truth.faults import FaultConfig, FaultType
+from autotrace_ai.ground_truth.faults import ExperimentSpec, FaultConfig, FaultType
 from autotrace_ai.ground_truth.reference import WorldState
+from autotrace_ai.hashing import model_hash
 from autotrace_ai.interfaces.blind import DrivingController
+from autotrace_ai.safety.evaluator import evaluate_run
+from autotrace_ai.safety.report import format_requirement, metric_lines
+from autotrace_ai.safety.signature import failure_signature
 from autotrace_ai.scenarios.feasibility import ScenarioFeasibilityError
+from autotrace_ai.schemas.failure import FailureSignature
 from autotrace_ai.schemas.intervention import Component, Intervention
 from autotrace_ai.schemas.io import load_json, load_scenario
+from autotrace_ai.schemas.safety import RequirementSet, SafetyEvaluationConfig
 from autotrace_ai.schemas.scenario import ControllerParameters, ScenarioConfig
 from autotrace_ai.simulation.controllers import ConstantAccelerationController
 from autotrace_ai.simulation.errors import SimulationError
 from autotrace_ai.simulation.highway_env_backend import HighwayEnvBackend, RenderMode
 from autotrace_ai.simulation.observation import IdealLeadObservationProcessor
 from autotrace_ai.simulation.runner import RunOutcome, run_scenario
+from autotrace_ai.telemetry.metadata import experiment_metadata, simulation_result
 
 EXIT_OK = 0
 EXIT_SIMULATION_FAILED = 1
@@ -131,6 +145,52 @@ def _build_parser() -> argparse.ArgumentParser:
     compare_parser.add_argument(
         "--plot", type=Path, help="write a PNG comparing the nominal and the fault run"
     )
+
+    evaluate_parser = commands.add_parser(
+        "evaluate",
+        help="run a scenario and judge it with the deterministic safety oracle",
+        description="Run one scenario, optionally with a synthetic fault, record its "
+        "telemetry and judge it from true kinematics: safety metrics, requirement "
+        "outcomes, the verdict PASS, FAIL or INVALID, and the failure signature. "
+        "Every threshold is a project-specific research assumption.",
+    )
+    evaluate_parser.add_argument("scenario", type=Path, nargs="?", help="scenario JSON file")
+    evaluate_parser.add_argument(
+        "--scenario",
+        dest="scenario_option",
+        type=Path,
+        metavar="SCENARIO",
+        help="scenario JSON file, as an alternative to the positional argument",
+    )
+    evaluate_parser.add_argument(
+        "--fault", type=Path, help="fault JSON file; without it the run is nominal"
+    )
+    evaluate_parser.add_argument(
+        "--restore",
+        action="append",
+        choices=[component.value for component in Component],
+        default=[],
+        metavar="COMPONENT",
+        help="keep this component nominal; repeatable",
+    )
+    evaluate_parser.add_argument("--seed", type=int, help="override the scenario seed")
+    evaluate_parser.add_argument(
+        "--requirements",
+        type=Path,
+        metavar="FILE",
+        help="judge against this requirement set (JSON) instead of the scenario's own, "
+        "for example configs/safety/requirements_extended.json",
+    )
+    evaluate_parser.add_argument(
+        "--config",
+        type=Path,
+        metavar="FILE",
+        help="safety oracle settings (JSON); default: the built-in eval_v1, also in "
+        "configs/safety/eval_v1.json",
+    )
+    evaluate_parser.add_argument(
+        "--plot", type=Path, help="write a PNG trace plot with the safety evaluation"
+    )
     return parser
 
 
@@ -201,7 +261,10 @@ def _summary(scenario: ScenarioConfig, backend: HighwayEnvBackend, outcome: RunO
         for actor in final.actors
     )
     lines.extend(_controller_lines(outcome))
-    lines.append("note          : simulation-only controller; no safety metrics computed")
+    lines.append(
+        "note          : simulation-only controller; no safety metrics computed "
+        "(use evaluate for them)"
+    )
     return "\n".join(lines)
 
 
@@ -427,6 +490,152 @@ def _compare(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _signature_lines(signature: FailureSignature) -> list[str]:
+    actor = signature.affected_actor_id or "none"
+    lines = [
+        f"failure mode  : {signature.failure_mode.value}, affected actor {actor}, "
+        f"violated {', '.join(signature.violated_requirement_ids)}",
+        "event pattern :",
+    ]
+    for event in signature.event_pattern:
+        parts = [event.kind.value]
+        if event.requirement_id is not None:
+            parts.append(event.requirement_id)
+        if event.detail:
+            parts.append(event.detail)
+        if event.actor_id is not None:
+            parts.append(f"({event.actor_id})")
+        lines.append(f"  {event.time_s:6.2f} s  {' '.join(parts)}")
+    return lines
+
+
+def _evaluate(args: argparse.Namespace) -> int:
+    scenario_path = _scenario_path(args)
+    if scenario_path is None:
+        print(
+            "error: give one scenario file, either positionally or with --scenario",
+            file=sys.stderr,
+        )
+        return EXIT_INVALID_INPUT
+    try:
+        scenario = load_scenario(scenario_path)
+        if args.seed is not None:
+            scenario = _with_seed(scenario, args.seed)
+        fault = (
+            FaultConfig(fault_type=FaultType.NOMINAL)
+            if args.fault is None
+            else load_json(args.fault, FaultConfig)
+        )
+        intervention = Intervention(restore_nominal=tuple(Component(c) for c in args.restore))
+        requirement_set = (
+            None if args.requirements is None else load_json(args.requirements, RequirementSet)
+        )
+        config = (
+            SafetyEvaluationConfig()
+            if args.config is None
+            else load_json(args.config, SafetyEvaluationConfig)
+        )
+        spec = ExperimentSpec(scenario=scenario, fault=fault)
+    except FileNotFoundError as exc:
+        print(f"error: file not found: {exc.filename}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    except ValidationError as exc:
+        print(f"error: invalid input:\n{exc}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+
+    run_id = "eval-run"
+    started = time.perf_counter()
+    try:
+        with HighwayEnvBackend() as backend:
+            run = run_experiment(spec, backend, run_id=run_id, intervention=intervention)
+            metadata = experiment_metadata(
+                scenario,
+                run_id=run_id,
+                backend_name=backend.name,
+                backend_version=backend.version,
+            )
+    except ScenarioFeasibilityError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    except SimulationError as exc:
+        cause = f" ({exc.__cause__!r})" if exc.__cause__ else ""
+        print(f"verdict       : INVALID (simulation failed: {exc}{cause})", file=sys.stderr)
+        return EXIT_SIMULATION_FAILED
+    outcome = run.outcome
+    result = simulation_result(outcome, metadata)
+    requirements = (
+        scenario.safety_requirements if requirement_set is None else requirement_set.requirements
+    )
+    table, evaluation = evaluate_run(
+        scenario,
+        result,
+        outcome.trace,
+        outcome.signals,
+        requirements=requirements,
+        config=config,
+    )
+    simulation = scenario.simulation
+    ending = (
+        f"collision at {outcome.collision_time_s:.2f} s"
+        if outcome.collision_time_s is not None
+        else f"completed at {outcome.final_state.time_s:.2f} s"
+    )
+    source = "scenario" if requirement_set is None else f"set '{requirement_set.name}'"
+    lines = [
+        f"scenario      : {scenario.name} ({scenario.scenario_type.value})",
+        f"scenario hash : {scenario.scenario_hash()}",
+        f"seed          : {simulation.seed}",
+    ]
+    if args.fault is not None:
+        restored = ", ".join(c.value for c in intervention.restore_nominal) or "none"
+        lines.append(f"fault         : {_describe_fault(fault)}; restored: {restored}")
+    lines += [
+        f"telemetry     : {len(outcome.samples)} samples at "
+        f"{1 / simulation.control_period_s:g} Hz (control period "
+        f"{simulation.control_period_s:g} s)",
+        f"termination   : {ending}",
+        f"trace digest  : {outcome.trace_digest}",
+        f"oracle        : {config.name} (settings hash {model_hash(config)[:16]})",
+        f"requirements  : {source}",
+        "",
+        "safety metrics (from true kinematics):",
+    ]
+    if evaluation.metrics is not None:
+        lines.extend(f"  {label:<24}: {text}" for label, text in metric_lines(evaluation.metrics))
+    lines.append("requirements:")
+    lines.extend(f"  {format_requirement(r)}" for r in evaluation.requirement_results)
+    verdict = evaluation.verdict.value.upper()
+    if evaluation.first_violation_time_s is not None:
+        verdict += f" (first violation at {evaluation.first_violation_time_s:.2f} s)"
+    lines.append(f"verdict       : {verdict}")
+    lines.extend(f"invalid reason: {reason}" for reason in evaluation.invalid_reasons)
+    signature = None if table is None else failure_signature(evaluation, table, result)
+    if signature is not None:
+        lines.extend(_signature_lines(signature))
+    lines.append(
+        "note          : thresholds are project-specific research assumptions; "
+        "simulation-only controller"
+        + ("; synthetic fault, a research construct" if args.fault is not None else "")
+    )
+    lines.append(f"wall time     : {time.perf_counter() - started:.2f} s")
+    print("\n".join(lines))
+    if args.plot is not None and table is not None:
+        from autotrace_ai.telemetry.plots import plot_telemetry
+
+        plot_telemetry(
+            table,
+            args.plot,
+            title=f"{scenario.name}" + ("" if args.fault is None else f", {fault.fault_type.code}"),
+            evaluation=evaluation,
+            requirements=requirements,
+            config=config,
+            subtitle=f"seed {simulation.seed}, scenario hash {scenario.scenario_hash()[:12]}, "
+            f"oracle {config.name}" + ("" if args.fault is None else f"; {_describe_fault(fault)}"),
+        )
+        print(f"plot          : {args.plot}")
+    return EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line and return the exit code."""
     args = _build_parser().parse_args(argv)
@@ -434,6 +643,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _simulate(args)
     if args.command == "compare":
         return _compare(args)
+    if args.command == "evaluate":
+        return _evaluate(args)
     return EXIT_INVALID_INPUT  # pragma: no cover - argparse rejects unknown commands
 
 

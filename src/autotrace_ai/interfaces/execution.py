@@ -16,8 +16,10 @@ simulator-independent schemas.
 from collections.abc import Sequence
 from typing import Protocol, runtime_checkable
 
+from autotrace_ai.ground_truth.evaluation import SafetyEvaluation
 from autotrace_ai.ground_truth.faults import FaultConfig
-from autotrace_ai.ground_truth.reference import GroundTruthTrace, SafetyMetricResult, WorldState
+from autotrace_ai.ground_truth.reference import GroundTruthTrace, WorldState
+from autotrace_ai.ground_truth.telemetry import TelemetryTable
 from autotrace_ai.schemas.intervention import Intervention
 from autotrace_ai.schemas.safety import SafetyRequirement
 from autotrace_ai.schemas.scenario import ScenarioConfig
@@ -130,15 +132,14 @@ class TelemetryRecorder(Protocol):
 class SafetyMetricEvaluator(Protocol):
     """Deterministic safety oracle.
 
-    It judges requirements against true kinematics, so that an observation fault
-    cannot hide a violation. It receives no fault label. It uses no ML and no LLM.
+    It judges requirements against the true kinematics in a telemetry table, so that an
+    observation fault cannot hide a violation. It receives no fault label. It uses no
+    ML and no LLM. Missing or invalid data must lead to the verdict ``invalid``, never
+    to ``pass``.
     """
 
     def evaluate(
-        self,
-        result: SimulationResult,
-        trace: GroundTruthTrace,
-        requirements: Sequence[SafetyRequirement],
-    ) -> tuple[SafetyMetricResult, ...]:
-        """Return one result per requirement, in the order given."""
+        self, table: TelemetryTable, requirements: Sequence[SafetyRequirement]
+    ) -> SafetyEvaluation:
+        """Return the metrics, one result per requirement and the verdict of the run."""
         ...

@@ -5,7 +5,8 @@ from collections.abc import Sequence
 from autotrace_ai.ground_truth import (
     FaultConfig,
     GroundTruthTrace,
-    SafetyMetricResult,
+    SafetyEvaluation,
+    TelemetryTable,
     WorldState,
 )
 from autotrace_ai.interfaces.blind import DrivingController
@@ -99,12 +100,9 @@ class StubRecorder:
 
 class StubEvaluator:
     def evaluate(
-        self,
-        result: SimulationResult,
-        trace: GroundTruthTrace,
-        requirements: Sequence[SafetyRequirement],
-    ) -> tuple[SafetyMetricResult, ...]:
-        return ()
+        self, table: TelemetryTable, requirements: Sequence[SafetyRequirement]
+    ) -> SafetyEvaluation:
+        raise NotImplementedError
 
 
 class NotABackend:
@@ -134,3 +132,10 @@ def test_stubs_satisfy_the_protocols_statically() -> None:
     recorder: TelemetryRecorder = StubRecorder()
     evaluator: SafetyMetricEvaluator = StubEvaluator()
     assert all((backend, controller, processor, injector, recorder, evaluator))
+
+
+def test_the_safety_evaluator_satisfies_its_protocol() -> None:
+    from autotrace_ai.safety.evaluator import SafetyEvaluator
+
+    evaluator: SafetyMetricEvaluator = SafetyEvaluator()
+    assert isinstance(evaluator, SafetyMetricEvaluator)

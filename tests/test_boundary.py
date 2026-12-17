@@ -145,3 +145,38 @@ def test_only_the_backend_module_imports_the_simulator() -> None:
             continue
         for module, _ in _imported_modules(path):
             assert not module.startswith(simulator_modules), f"{path} imports {module}"
+
+
+ML_AND_LLM_LIBRARIES = (
+    "sklearn",
+    "torch",
+    "tensorflow",
+    "langgraph",
+    "langchain",
+    "anthropic",
+    "openai",
+    "transformers",
+)
+
+
+@pytest.mark.parametrize("relative", ["safety", "telemetry"])
+def test_safety_evaluation_uses_no_ml_or_llm(relative: str) -> None:
+    files = _python_files(relative)
+    assert files
+    for path in files:
+        for module, _ in _imported_modules(path):
+            assert not module.startswith(ML_AND_LLM_LIBRARIES), f"{path} imports {module}"
+
+
+def test_importing_the_safety_oracle_does_not_load_fault_injection() -> None:
+    # The oracle imports ground_truth.evaluation; the ground_truth package's __init__
+    # then also loads the fault *schema* module as a side effect. No safety module
+    # refers to it (test_only_the_execution_layer_imports_fault_labels), and the fault
+    # injection code itself is never loaded.
+    code = (
+        "import sys, autotrace_ai.safety.evaluator, autotrace_ai.safety.signature, "
+        "autotrace_ai.telemetry.recording; "
+        "sys.exit(any(m.startswith('autotrace_ai.faults') for m in sys.modules))"
+    )
+    completed = subprocess.run([sys.executable, "-c", code], check=False)
+    assert completed.returncode == 0

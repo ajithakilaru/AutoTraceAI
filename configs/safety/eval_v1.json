@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "eval_v1",
+  "lateral_overlap_margin_m": 0.0,
+  "ttc_min_closing_speed_mps": 0.1,
+  "critical_ttc_s": 1.5,
+  "headway_min_speed_mps": 1.0,
+  "brake_stimulus_deceleration_mps2": 2.0,
+  "brake_response_deceleration_mps2": 0.5
+}

@@ -21,6 +21,8 @@ uv run autotrace-ai simulate configs/scenarios/cut_in.json   # headless run
 uv run autotrace-ai simulate configs/scenarios/cut_in.json --plot data/plots/cut_in.png
 uv run autotrace-ai compare configs/scenarios/stop_and_go.json --fault configs/faults/distance_observation_bias.json   # paired nominal/fault run
 uv run python examples/fault_severity_sweep.py   # observed outcomes per fault severity
+uv run autotrace-ai evaluate configs/scenarios/cut_in_close.json --plot data/plots/cut_in_close.png   # safety metrics and verdict
+uv run python examples/safety_metrics_report.py   # measured metrics report (docs/safety_metrics.md)
 uv run python -m tests.golden_runs   # regenerate golden run digests (deliberately only)
 uv add <pkg>               # add a runtime dependency
 uv add --dev <pkg>         # add a development dependency
@@ -40,13 +42,18 @@ never hard-code path separators.
 - `src/autotrace_ai/scenarios/`: scenario builders, background traffic and feasibility
   checks (public). `src/autotrace_ai/faults/`: synthetic fault mechanisms, delay
   buffers, the injector and paired experiments (execution layer, reads ground truth).
-- `configs/`: project settings (YAML) and example scenarios, controller tunings and
-  faults (JSON), including fault severity variants. Every scenario file in
+- `src/autotrace_ai/telemetry/`: the telemetry table built from a run's records, run
+  metadata and trace plots. `src/autotrace_ai/safety/`: the deterministic safety oracle
+  (geometry, metrics, requirements, verdict, failure signatures). Both read true
+  kinematics; neither may import fault labels.
+- `configs/`: project settings (YAML) and example scenarios, controller tunings,
+  faults (including severity variants) and safety evaluation settings and requirement
+  sets (`configs/safety/`), all JSON. Every scenario file in
   `configs/scenarios` embeds `configs/controllers/v1_clean.json`; a test checks they
   agree.
 - `tests/`: pytest suite.
-- `docs/`: requirements, architecture, simulation, controllers, faults, roadmap,
-  limitations, decisions, data dictionary.
+- `docs/`: requirements, architecture, simulation, controllers, faults, safety metrics,
+  roadmap, limitations, decisions, data dictionary.
 - `examples/`: runnable examples, checked by mypy and run by a test.
 - `data/`: run outputs. Git-ignored; never commit it.
 
@@ -101,6 +108,9 @@ never hard-code path separators.
 
 - Keep safety calculations deterministic and independent of LLMs. An LLM may plan,
   call tools and summarise; it never computes or overrides a safety metric.
+- Missing or invalid metric values must never produce PASS: they make a requirement
+  UNDETERMINED and the run INVALID (see `docs/safety_metrics.md`). Safety thresholds are
+  project-specific research assumptions; document each one as such.
 - Label every finding as one of: **hypothesis**, **supported contributing factor**, or
   **inconclusive**. Only counterfactual evidence promotes a hypothesis to a supported
   contributing factor. Do not write "root cause" for something that was not shown.

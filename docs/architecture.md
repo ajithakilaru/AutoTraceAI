@@ -5,9 +5,11 @@ This document describes the target architecture. On 2026-12-17 these exist:
 - the configuration module, the domain schemas and the interfaces;
 - the HighwayEnv simulation backend (see [simulation.md](simulation.md));
 - the ACC/AEB controller (see [controllers.md](controllers.md));
-- scenario builders, fault injection and paired runs (see [faults.md](faults.md)).
+- scenario builders, fault injection and paired runs (see [faults.md](faults.md));
+- the telemetry table, the deterministic safety oracle and failure signatures (see
+  [safety_metrics.md](safety_metrics.md)).
 
-The recorder and safety interfaces have no implementation yet;
+Storage and the `TelemetryRecorder` interface have no implementation yet;
 [roadmap.md](roadmap.md) fills them in phase by phase. Field-level detail is in the
 [data dictionary](data_dictionary.md).
 
@@ -32,7 +34,7 @@ The recorder and safety interfaces have no implementation yet;
 | Tier | Contents | Package | Readers |
 |---|---|---|---|
 | Public | Scenario, telemetry (ego motion, perceived lead, commands), run metadata, failure signature, component interventions | `schemas` | Everyone, including blind diagnosis |
-| True kinematics | True state of every vehicle per step; true and perceived controller signals; safety metric values | `ground_truth.reference` | Execution loop, safety oracle |
+| True kinematics | True state of every vehicle per step; true and perceived controller signals; telemetry table; safety metric values and evaluation | `ground_truth.reference`, `ground_truth.telemetry`, `ground_truth.evaluation` | Execution loop, safety oracle |
 | Fault labels | Fault type and parameters; experiment hash; intervention applied | `ground_truth.faults` | Execution layer (fault injection), offline scoring |
 
 True kinematics carry no fault label, but they are hidden from the diagnosis all the
@@ -49,17 +51,17 @@ from the ego's own measurements.
 | `config` | Project settings, YAML loading. | 1 (done) |
 | `hashing` | Canonical JSON and SHA-256 for any model. | 2 (done) |
 | `schemas` | Public domain models, validation, JSON I/O, scenario hash. | 2 (done) |
-| `ground_truth` | Private models: fault configuration, experiment label, true state, safety results. | 2 (done) |
+| `ground_truth` | Private models: fault configuration, experiment label, true state, signal trace, telemetry table, safety evaluation. | 2, 5, 6 (done) |
 | `interfaces` | Protocols between components: `blind` and `execution`. | 2 (done) |
 | `data_dictionary` | Generates `docs/data_dictionary.md` from the models. | 2 (done) |
 | `simulation` | HighwayEnv backend adapter, ideal observation processor, open-loop test controller, run loop with fault layer, telemetry plots. | 3, 5 (done) |
 | `control` | Simulation-only ACC/AEB controller: control laws, states, arbitration, limits. Blind. | 4 (done) |
 | `scenarios` | Scenario builders, background traffic, feasibility checks. Public, blind. | 5 (done) |
 | `faults` | Synthetic fault mechanisms, delay buffers, the fault injector, single and paired experiment runs. Execution layer. | 5 (done); campaigns 7 |
-| `cli` | `autotrace-ai simulate` and `compare`. | 3, 4, 5 (done) |
-| `telemetry` | Recorder implementations. | 6 |
-| `storage` | Parquet writing and reading; DuckDB queries over runs. | 6 |
-| `safety` | Safety oracle and failure signatures. | 7 |
+| `cli` | `autotrace-ai simulate`, `compare` and `evaluate`. | 3–6 (done) |
+| `telemetry` | Telemetry table from a run's records, consistency checks, run metadata, trace plots. Execution side. | 6 (done) |
+| `safety` | Deterministic safety oracle: geometry, metrics, requirements, verdict, failure signatures, report formatting. Reads true kinematics, never fault labels. | 6 (done) |
+| `storage` | Parquet writing and reading; DuckDB queries over runs. | 7 |
 | `diagnosis` | Features and ML models over public data; ranked hypotheses. | 8 |
 | `counterfactual` | Single-factor counterfactuals; deterministic verdict rule. | 9 |
 | `minimization` | Reduce a failing scenario to a minimal reproducer. | 10 |
@@ -79,7 +81,7 @@ no base class.
 | `FaultInjector` | `interfaces.execution` | `FaultConfig` and optional `Intervention`; observation or action | perturbed observation or action |
 | `DrivingController` | `interfaces.blind` | `VehicleObservation` | `ControllerAction`; `status()` gives the `ControllerStatus` behind it |
 | `TelemetryRecorder` | `interfaces.execution` | `TelemetrySample` and `WorldState` per step | `SimulationResult` and `GroundTruthTrace` |
-| `SafetyMetricEvaluator` | `interfaces.execution` | result, trace, `SafetyRequirement` list | `SafetyMetricResult` per requirement |
+| `SafetyMetricEvaluator` | `interfaces.execution` | `TelemetryTable`, `SafetyRequirement` list | `SafetyEvaluation`: metrics, one `SafetyMetricResult` per requirement, verdict |
 
 The controller sits on the blind side: it is handed the processed, possibly faulty
 observation and has no way to ask for true state.
@@ -174,19 +176,53 @@ sequenceDiagram
     C->>R: TelemetrySample
 ```
 
-After the run, the recorder returns a `SimulationResult` and a `GroundTruthTrace`. The
-oracle turns them into `SafetyMetricResult` values and, for a failed run, a `FailureSignature`.
+## Safety evaluation flow
+
+After the run, the loop returns three records:
+
+- the public `SimulationResult`;
+- the private `GroundTruthTrace`;
+- the private `SignalTrace`.
+
+The evaluation then proceeds in three steps:
+
+1. `build_telemetry` cross-checks the three records and merges them into one
+   `TelemetryTable` row per control step. The table holds the target (nearest vehicle in
+   the ego's path, from true geometry), bumper-to-bumper clearance, true and observed
+   signals, controller state and events.
+2. `SafetyEvaluator.evaluate` checks the table for missing or irregular data. It then
+   computes the metrics, judges each requirement SATISFIED, VIOLATED or UNDETERMINED, and
+   sets the verdict PASS, FAIL or INVALID.
+3. For a failed run, `failure_signature` derives the public `FailureSignature`: failure
+   mode, affected actor and event pattern, with no true distance or speed.
+
+```mermaid
+flowchart LR
+    res[SimulationResult] --> build[build_telemetry]
+    tr[GroundTruthTrace] --> build
+    sigs[SignalTrace] --> build
+    build -->|TelemetryTable| eval[SafetyEvaluator]
+    req[SafetyRequirement list] --> eval
+    cfg[SafetyEvaluationConfig] --> eval
+    eval -->|SafetyEvaluation| fs[failure_signature]
+    fs -->|FailureSignature| blind[blind side]
+    build -. inconsistent .-> inv[INVALID]
+```
+
+Definitions and thresholds are in [safety_metrics.md](safety_metrics.md).
 
 ## Data stores
 
-Planned layout under `data/` (git-ignored), from Phase 6:
+Planned layout under `data/` (git-ignored), from Phase 7:
 
 ```
 data/runs/<run_id>/
     result.parquet         public: SimulationResult
     signature.json         public: FailureSignature, if the run failed
-    reference.parquet      private: GroundTruthTrace and SafetyMetricResult
+    reference.parquet      private: GroundTruthTrace
     signals.parquet        private: SignalTrace (true and perceived signals)
+    telemetry.parquet      private: TelemetryTable
+    evaluation.json        private: SafetyEvaluation
     label.json             private: ExperimentGroundTruth
 ```
 
@@ -201,7 +237,9 @@ data/runs/<run_id>/
 - Fault labels (`ground_truth.faults`, `faults`, or the `ground_truth` package root,
   which re-exports them) are imported only by `ground_truth`, `faults`,
   `interfaces.execution`, `cli` and `data_dictionary`. The future benchmark evaluator
-  will be added to this list.
+  will be added to this list. `safety` and `telemetry` read true kinematics from
+  `ground_truth.reference`, `.telemetry` and `.evaluation` but are not on the list, and
+  import no ML or LLM library.
 - `agents` calls other subpackages through typed tool functions only.
 
 `tests/test_boundary.py` enforces the fourth and fifth rules in three ways:
@@ -228,7 +266,8 @@ none of it changes:
 
 - The `ObservationProcessor`, `FaultInjector`, `DrivingController` and
   `TelemetryRecorder` receive the same types as with HighwayEnv.
-- The safety oracle reads `GroundTruthTrace`, which has the same shape.
+- The safety oracle reads the telemetry table built from `GroundTruthTrace`, which has
+  the same shape. Vehicle sizes come from the scenario, not from the simulator.
 - The diagnosis engine reads `SimulationResult` and `FailureSignature`. These contain
   no simulator type and no simulator-specific unit or frame. The only trace of the
   backend is the `backend_name` and `backend_version` strings in the metadata.

@@ -6,10 +6,22 @@ Fault configuration and true simulator state are not here; they live in
 """
 
 from autotrace_ai.schemas.base import EGO_ACTOR_ID, SCHEMA_VERSION, StrictModel, unit_of
-from autotrace_ai.schemas.failure import FailureMode, FailureSignature
+from autotrace_ai.schemas.failure import (
+    FailureMode,
+    FailureSignature,
+    SignatureEvent,
+    SignatureEventKind,
+)
 from autotrace_ai.schemas.intervention import Component, Intervention
 from autotrace_ai.schemas.io import from_json, load_json, load_scenario, save_json, to_json
-from autotrace_ai.schemas.safety import SafetyMetric, SafetyRequirement, Unit
+from autotrace_ai.schemas.safety import (
+    RequirementSet,
+    SafetyEvaluationConfig,
+    SafetyMetric,
+    SafetyRequirement,
+    Unit,
+    Verdict,
+)
 from autotrace_ai.schemas.scenario import (
     AnyScenarioEvent,
     ControllerConfig,
@@ -51,11 +63,15 @@ __all__ = [
     "FailureSignature",
     "Intervention",
     "LaneChangeEvent",
+    "RequirementSet",
+    "SafetyEvaluationConfig",
     "SafetyMetric",
     "SafetyRequirement",
     "ScenarioConfig",
     "ScenarioEvent",
     "ScenarioType",
+    "SignatureEvent",
+    "SignatureEventKind",
     "SimulationConfig",
     "SimulationResult",
     "SpeedChangeEvent",
@@ -66,6 +82,7 @@ __all__ = [
     "Unit",
     "VehicleConfig",
     "VehicleObservation",
+    "Verdict",
     "from_json",
     "load_json",
     "load_scenario",

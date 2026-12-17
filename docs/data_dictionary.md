@@ -21,6 +21,8 @@ All quantities are in SI units. The unit is part of the field name:
 | `_per_s` | 1/s | controller gain |
 | `_per_s2` | 1/s² | controller gain |
 
+Enumerations spell units in ASCII: `Unit` has the values `m`, `s`, `m/s^2` and `m/s^3`.
+
 Because unknown fields are rejected, a file that uses another unit, for example
 `initial_speed_kph`, fails validation instead of being misread. The value ranges in
 the tables below also catch most unit mistakes: a speed of 108, meant as km/h, is
@@ -52,11 +54,17 @@ the metric: `threshold` and `value`, whose unit is given by the neighbouring `un
 |---|---|---|
 | Public | `autotrace_ai.schemas` | Every component, including blind diagnosis. |
 | True state and signals | `autotrace_ai.ground_truth.reference` | Execution loop, safety oracle. |
+| Telemetry table | `autotrace_ai.ground_truth.telemetry` | Execution layer, safety oracle. |
+| Safety evaluation | `autotrace_ai.ground_truth.evaluation` | Execution layer, evaluator. |
 | Fault labels | `autotrace_ai.ground_truth.faults` | Fault injection, offline scoring. |
 
 `Intervention` is public: it names components, never a fault, so a blind
 counterfactual may request one. `SignalSample` pairs the true and the perceived
-observation, and the commanded and the applied command, so it is ground truth.
+observation, and the commanded and the applied command, so it is ground truth. The
+`TelemetryTable` puts true and observed signals side by side, and the metric values of
+a `SafetyEvaluation` are true distances and times, so both are ground truth. A blind
+component learns about a failure only through the public `FailureSignature`, and
+`Verdict` and `SafetyEvaluationConfig` are public too.
 
 ### Hashing
 
@@ -70,7 +78,8 @@ configuration and is private.
 
 `autotrace_ai.schemas.io` reads and writes every model as UTF-8 JSON
 (`load_json`, `save_json`, `from_json`, `to_json`, `load_scenario`). Example files
-are in `configs/scenarios/`, `configs/controllers/` and `configs/faults/`. Scenarios
+are in `configs/scenarios/`, `configs/controllers/`, `configs/faults/` and
+`configs/safety/`. Scenarios
 can also be built in code with `autotrace_ai.scenarios`.
 
 ### Cross-field validation
@@ -80,9 +89,13 @@ Beyond the per-field ranges in the tables, these rules are checked:
 - **VehicleConfig**: the initial speed does not exceed the maximum speed.
 - **SimulationConfig**: the control period is a whole multiple of the time step, and
   the duration is a whole multiple of the control period.
-- **SafetyRequirement**: `no_collision` has no threshold; distance thresholds are in
-  metres (at most 100), time-to-collision in seconds (at most 10) and time headway in
-  seconds (at most 5).
+- **SafetyRequirement**: `no_collision` has no threshold; every other metric needs a
+  threshold in its unit: `min_distance` in m (at most 100), `min_time_to_collision` in
+  s (at most 10), `min_time_headway` in s (at most 5), `max_brake_response_time` in s
+  (at most 10), `max_deceleration` in m/s^2 (at most 15), `max_jerk` in m/s^3 (at most
+  500), `max_time_below_critical_ttc` in s (at most 300). `min_*` metrics are lower
+  limits, `max_*` metrics upper limits.
+- **RequirementSet**: requirement identifiers are unique; stored sorted.
 - **ScenarioConfig**:
   - actor and requirement identifiers are unique;
   - every vehicle starts in an existing lane and is narrower than the lane;
@@ -113,8 +126,65 @@ Beyond the per-field ranges in the tables, these rules are checked:
 - **Intervention**: each component at most once; stored sorted.
 - **SignalTrace**: step indices are consecutive from 0 and times increase strictly.
 - **WorldState**: the ego state is named `ego` and actor identifiers are unique.
-- **SafetyMetricResult**: a violation time is present exactly when the requirement is
-  not satisfied; value and unit are given together.
+- **SafetyMetricResult**: a violation time is present exactly when the status is
+  `violated`; a value or threshold needs its unit.
+- **FailureSignature**: the event pattern is in time order, and its requirement
+  violations name exactly the violated requirements.
+- **SignatureEvent**: `requirement_id` is set exactly for requirement violations.
+- **TelemetryRow**: the target values are all present exactly when there is a target;
+  observed lead values exactly when a lead is detected; ideal values together;
+  controller state and AEB flag together; a collision partner only with a collision.
+- **TelemetryTable**: step indices are consecutive from 0 and times increase strictly.
+- **MetricValue**: a value is present exactly for the statuses `valid` and
+  `lower_bound`.
+- **SafetyMetrics**: a collision time is present exactly when there is a collision.
+- **SafetyEvaluation**: the verdict is `fail` exactly when a requirement is violated;
+  `pass` needs metrics, at least one requirement and every requirement satisfied;
+  `invalid` needs a reason; the first violation time is the earliest of the results.
+
+## Telemetry signals
+
+`TelemetryTable` holds one `TelemetryRow` per control step, so signals are sampled at
+the control rate `1 / control_period_s`: 10 Hz in every sample scenario. A collision
+ends a run at the physics step where it is detected, so the last interval of a
+collision run can be shorter, by whole physics steps (0.05 s in the samples). The table
+is built by `autotrace_ai.telemetry.recording.build_telemetry`.
+
+*Tier* says whether the same value is also on the public channel (`SimulationResult`)
+or only in ground truth. *Availability* says when the value is present; otherwise it is
+null. The *target* is the nearest vehicle ahead in the ego's path, from true geometry;
+the *lead* is what the controller's lane-based sensor reports. Definitions of the
+geometry and of every safety metric are in `docs/safety_metrics.md`.
+
+| Signal | Unit | Tier | Availability | Definition |
+|---|---|---|---|---|
+| `step_index` | - | public | always | Control step number, starting at 0. |
+| `time_s` | s | public | always | Simulation time of the sample. |
+| `ego_position_m` | m | public | always | True ego centre position along the road. |
+| `ego_lateral_position_m` | m | ground truth | always | True ego centre offset from the centre of lane 0. |
+| `ego_lane_index` | - | public | always | Lane the ego centre is in. |
+| `ego_heading_rad` | rad | ground truth | always | True ego heading relative to the road. |
+| `ego_speed_mps` | m/s | public | always | True ego speed along the road. |
+| `ego_acceleration_mps2` | m/s² | public | always | Actual ego acceleration: change of the true speed over the preceding interval, divided by its length. 0 at step 0 by convention. |
+| `target_id` | - | ground truth | when the ego has a target (a vehicle ahead in its path); else null | The ego's target: nearest vehicle ahead in its path. |
+| `target_position_m` | m | ground truth | when the ego has a target (a vehicle ahead in its path); else null | True target centre position along the road. |
+| `target_lateral_position_m` | m | ground truth | when the ego has a target (a vehicle ahead in its path); else null | True target centre offset from the centre of lane 0. |
+| `target_speed_mps` | m/s | ground truth | when the ego has a target (a vehicle ahead in its path); else null | True target speed along the road. |
+| `target_acceleration_mps2` | m/s² | ground truth | when the ego has a target (a vehicle ahead in its path); else null | Actual target acceleration, defined like ego_acceleration_mps2. |
+| `true_distance_m` | m | ground truth | when the ego has a target (a vehicle ahead in its path); else null | True bumper-to-bumper clearance to the target, between the footprints' bounding boxes along the road. Negative if they overlap. |
+| `true_relative_velocity_mps` | m/s | ground truth | when the ego has a target (a vehicle ahead in its path); else null | True target speed minus true ego speed; negative while closing. |
+| `ideal_distance_m` | m | ground truth | when the run's signal trace is available and an ideal sensor reports a lead; else null | Gap to the lead as a fault-free sensor reported it, before any fault. |
+| `ideal_relative_velocity_mps` | m/s | ground truth | when the run's signal trace is available and an ideal sensor reports a lead; else null | Relative speed of the lead as a fault-free sensor reported it, before any fault. |
+| `observed_lead_detected` | - | public | always | Whether the controller's sensor reported a lead. |
+| `observed_distance_m` | m | public | when the controller's sensor reports a lead; else null | Gap to the lead as the controller observed it, after any observation fault. |
+| `observed_relative_velocity_mps` | m/s | public | when the controller's sensor reports a lead; else null | Relative speed of the lead as the controller observed it, after any fault. |
+| `requested_acceleration_mps2` | m/s² | public | always | Acceleration the controller requested: its final command after arbitration and limits. Recorded also at the final step, where it was not applied. |
+| `applied_acceleration_mps2` | m/s² | ground truth | when the run's signal trace is available; else null | Command that reached the vehicle, after any actuation fault. |
+| `controller_state` | - | public | when the controller reports its status (the ACC/AEB controller does) | Controller state after this step's transition. |
+| `aeb_active` | - | public | when the controller reports its status (the ACC/AEB controller does) | Whether emergency braking was commanded at this step. |
+| `collision` | - | ground truth | always | Whether the simulator reports the ego in a collision. Only the final sample of a run can be true. |
+| `collision_actor_id` | - | ground truth | when collision is true; else null | Collision partner: the vehicle whose footprint is nearest the ego's. |
+| `events_started` | - | public | always; empty at most steps | Scripted scenario events that started since the previous sample, as '<actor_id>:<event_type>'. |
 
 ## Public schemas
 
@@ -252,8 +322,34 @@ One requirement a run must satisfy.
 | `requirement_id` | string | - | matches `^SR-[0-9]{3}$` | required | Identifier, for example SR-001. |
 | `description` | string | - | length ≥ 1, length ≤ 200 | required | What must hold. |
 | `metric` | SafetyMetric | - | - | required | Quantity that is constrained. |
-| `threshold` | float or null | - | > 0 | `null` | Lower limit for the metric, in `unit`. Omitted for no_collision. |
+| `threshold` | float or null | - | > 0 | `null` | Limit for the metric, in `unit`: a lower limit for min_* metrics, an upper limit for max_* metrics. Omitted for no_collision. |
 | `unit` | Unit or null | - | - | `null` | SI unit of `threshold`. Must match the metric. |
+
+### RequirementSet
+
+A named set of safety requirements, to judge runs against instead of the scenario's own.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version of this file. |
+| `name` | string | - | matches `^[a-z][a-z0-9_]{0,63}$` | required | Short label. |
+| `description` | string | - | length ≤ 500 | `""` | Free text. |
+| `requirements` | list of SafetyRequirement | - | length ≥ 1, length ≤ 20 | required | The requirements. Stored sorted by identifier. |
+
+### SafetyEvaluationConfig
+
+Settings of the deterministic safety oracle: research assumptions, not standards.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version of this file. |
+| `name` | string | - | matches `^[a-z][a-z0-9_]{0,31}$` | `"eval_v1"` | Name of these settings, recorded with every evaluation. |
+| `lateral_overlap_margin_m` | float | m | ≥ 0, ≤ 2 | `0.0` | Extra lateral distance at which another vehicle counts as in the ego's path. 0 means the vehicles' footprints must overlap laterally. |
+| `ttc_min_closing_speed_mps` | float | m/s | > 0, ≤ 5 | `0.1` | Time-to-collision is defined only while the ego closes on its target faster than this. |
+| `critical_ttc_s` | float | s | > 0, ≤ 10 | `1.5` | Time-to-collision below which time is counted as critical exposure. |
+| `headway_min_speed_mps` | float | m/s | > 0, ≤ 10 | `1.0` | Time headway is defined only while the ego is at least this fast. |
+| `brake_stimulus_deceleration_mps2` | float | m/s² | > 0, ≤ 12 | `2.0` | A target braking at least this hard, as a magnitude, is a braking stimulus for the brake response time. |
+| `brake_response_deceleration_mps2` | float | m/s² | > 0, ≤ 12 | `0.5` | The ego has responded to a stimulus once its true deceleration, as a magnitude, reaches this. |
 
 ### VehicleObservation
 
@@ -355,8 +451,22 @@ Compact description of a failed run, safe to give to a blind diagnosis.
 | `failure_mode` | FailureMode | - | - | required | Most severe violation in the run. |
 | `violated_requirement_ids` | list of string | - | length ≥ 1 | required | Violated requirements, sorted and unique. |
 | `first_violation_time_s` | float | s | ≥ 0, ≤ 300 | required | Time of the earliest violation. |
+| `affected_actor_id` | string or null | - | - | `null` | Vehicle involved in the most severe violation: the collision partner, or the ego's target when it occurred. Null if the violation involves no other vehicle, for example a jerk limit. |
 | `ego_speed_at_violation_mps` | float | m/s | ≥ 0, ≤ 100 | required | Measured ego speed at the earliest violation. |
 | `peak_deceleration_mps2` | float | m/s² | ≥ 0, ≤ 15 | required | Largest measured ego deceleration in the run, as a magnitude. |
+| `event_pattern` | list of SignatureEvent | - | length ≤ 500 | `[]` | Scenario events, controller state changes, AEB activations and releases, requirement violations and the collision, in time order. |
+
+### SignatureEvent
+
+One event in the sequence that led to a failure.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `time_s` | float | s | ≥ 0, ≤ 300 | required | Simulation time of the event. |
+| `kind` | SignatureEventKind | - | - | required | Kind of event. |
+| `actor_id` | string or null | - | - | `null` | Other vehicle involved: the scripted actor of a scenario event, the collision partner, or the ego's target at a violation. Null if none. |
+| `detail` | string | - | length ≤ 64 | `""` | Kind-specific detail, see above. |
+| `requirement_id` | string or null | - | - | `null` | Violated requirement. Set exactly for requirement violations. |
 
 ### Intervention
 
@@ -462,6 +572,83 @@ True and perceived controller signals of a whole run, aligned with the telemetry
 | `run_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Run the trace belongs to. |
 | `samples` | list of SignalSample | - | length ≥ 1 | required | One sample per control step, in time order. |
 
+### TelemetryRow
+
+All recorded signals of one control step.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `step_index` | int | - | ≥ 0 | required | Control step number, starting at 0. |
+| `time_s` | float | s | ≥ 0, ≤ 300 | required | Simulation time of the sample. |
+| `ego_position_m` | float | m | ≥ -1000, ≤ 100000 | required | True ego centre position along the road. |
+| `ego_lateral_position_m` | float | m | ≥ -50, ≤ 50 | required | True ego centre offset from the centre of lane 0. |
+| `ego_lane_index` | int | - | ≥ 0, ≤ 5 | required | Lane the ego centre is in. |
+| `ego_heading_rad` | float | rad | ≥ -3.1416, ≤ 3.1416 | required | True ego heading relative to the road. |
+| `ego_speed_mps` | float | m/s | ≥ 0, ≤ 100 | required | True ego speed along the road. |
+| `ego_acceleration_mps2` | float | m/s² | ≥ -15, ≤ 15 | required | Actual ego acceleration: change of the true speed over the preceding interval, divided by its length. 0 at step 0 by convention. |
+| `target_id` | string or null | - | - | `null` | The ego's target: nearest vehicle ahead in its path. |
+| `target_position_m` | float or null | m | ≥ -1000, ≤ 100000 | `null` | True target centre position along the road. |
+| `target_lateral_position_m` | float or null | m | ≥ -50, ≤ 50 | `null` | True target centre offset from the centre of lane 0. |
+| `target_speed_mps` | float or null | m/s | ≥ 0, ≤ 100 | `null` | True target speed along the road. |
+| `target_acceleration_mps2` | float or null | m/s² | ≥ -15, ≤ 15 | `null` | Actual target acceleration, defined like ego_acceleration_mps2. |
+| `true_distance_m` | float or null | m | ≥ -50, ≤ 100000 | `null` | True bumper-to-bumper clearance to the target, between the footprints' bounding boxes along the road. Negative if they overlap. |
+| `true_relative_velocity_mps` | float or null | m/s | ≥ -100, ≤ 100 | `null` | True target speed minus true ego speed; negative while closing. |
+| `ideal_distance_m` | float or null | m | ≥ 0, ≤ 500 | `null` | Gap to the lead as a fault-free sensor reported it, before any fault. |
+| `ideal_relative_velocity_mps` | float or null | m/s | ≥ -100, ≤ 100 | `null` | Relative speed of the lead as a fault-free sensor reported it, before any fault. |
+| `observed_lead_detected` | bool | - | - | required | Whether the controller's sensor reported a lead. |
+| `observed_distance_m` | float or null | m | ≥ 0, ≤ 500 | `null` | Gap to the lead as the controller observed it, after any observation fault. |
+| `observed_relative_velocity_mps` | float or null | m/s | ≥ -100, ≤ 100 | `null` | Relative speed of the lead as the controller observed it, after any fault. |
+| `requested_acceleration_mps2` | float | m/s² | ≥ -12, ≤ 6 | required | Acceleration the controller requested: its final command after arbitration and limits. Recorded also at the final step, where it was not applied. |
+| `applied_acceleration_mps2` | float or null | m/s² | ≥ -12, ≤ 6 | `null` | Command that reached the vehicle, after any actuation fault. |
+| `controller_state` | ControllerState or null | - | - | `null` | Controller state after this step's transition. |
+| `aeb_active` | bool or null | - | - | `null` | Whether emergency braking was commanded at this step. |
+| `collision` | bool | - | - | required | Whether the simulator reports the ego in a collision. Only the final sample of a run can be true. |
+| `collision_actor_id` | string or null | - | - | `null` | Collision partner: the vehicle whose footprint is nearest the ego's. |
+| `events_started` | list of string | - | - | `[]` | Scripted scenario events that started since the previous sample, as '<actor_id>:<event_type>'. |
+
+### TelemetryTable
+
+The telemetry of one run, sampled at the control rate.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `run_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Run the table belongs to. |
+| `scenario_hash` | string | - | matches `^[0-9a-f]{64}$` | required | Hash of the scenario that was run. |
+| `sampling_period_s` | float | s | > 0, ≤ 1 | required | Interval between rows: the scenario's control period. Only the last interval of a collision run may be shorter. |
+| `physics_time_step_s` | float | s | > 0, ≤ 0.1 | required | Physics integration step of the run. |
+| `rows` | list of TelemetryRow | - | length ≥ 1 | required | One row per control step, in time order. |
+
+### MetricValue
+
+One safety metric of one run.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `status` | MetricStatus | - | - | required | Whether and how the value can be used. |
+| `value` | float or null | - | - | `null` | The metric, in `unit`. Present exactly for valid and lower_bound. |
+| `unit` | Unit | - | - | required | SI unit of `value`. |
+| `time_s` | float or null | s | ≥ 0, ≤ 300 | `null` | When the value occurred: the sample of a minimum or maximum, or the stimulus of the worst brake response. Null for accumulated metrics. |
+| `actor_id` | string or null | - | - | `null` | Other vehicle involved at that time, if any. |
+| `note` | string | - | length ≤ 300 | `""` | Why a value is missing, if so. |
+
+### SafetyMetrics
+
+Every deterministic safety metric of one run. Definitions: ``docs/safety_metrics.md``.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `collision` | bool | - | - | required | Whether the ego collided. |
+| `collision_time_s` | float or null | s | ≥ 0, ≤ 300 | `null` | Time of the collision. Null without one. |
+| `collision_actor_id` | string or null | - | - | `null` | Collision partner. Null without a collision. |
+| `min_distance` | MetricValue | - | - | required | Minimum bumper-to-bumper clearance to the target, in m. |
+| `min_time_to_collision` | MetricValue | - | - | required | Minimum valid time-to-collision to the target, in s. |
+| `min_time_headway` | MetricValue | - | - | required | Minimum time headway to the target, in s. |
+| `max_brake_response_time` | MetricValue | - | - | required | Longest time from a braking stimulus to the ego's braking response, in s. |
+| `max_deceleration` | MetricValue | - | - | required | Largest actual ego deceleration, as a magnitude, in m/s^2. |
+| `max_jerk` | MetricValue | - | - | required | Largest magnitude of the ego's actual longitudinal jerk, in m/s^3. |
+| `time_below_critical_ttc` | MetricValue | - | - | required | Total time with a valid time-to-collision below the critical value, in s. |
+
 ### SafetyMetricResult
 
 Outcome of one safety requirement for one run, computed from true kinematics.
@@ -470,10 +657,30 @@ Outcome of one safety requirement for one run, computed from true kinematics.
 |---|---|---|---|---|---|
 | `requirement_id` | string | - | matches `^SR-[0-9]{3}$` | required | Requirement that was evaluated. |
 | `metric` | SafetyMetric | - | - | required | Metric of the requirement. |
-| `satisfied` | bool | - | - | required | Whether the requirement held for the whole run. |
-| `value` | float or null | - | - | `null` | Worst value of the metric over the run, in `unit`. Null if the metric has no value, for example no_collision. |
-| `unit` | Unit or null | - | - | `null` | SI unit of `value`. |
-| `first_violation_time_s` | float or null | s | ≥ 0, ≤ 300 | `null` | Time of the first violation. Null if satisfied. |
+| `status` | RequirementStatus | - | - | required | Satisfied, violated or undetermined. |
+| `threshold` | float or null | - | - | `null` | Limit of the requirement, in `unit`. Null for no_collision. |
+| `value` | float or null | - | - | `null` | Worst value of the metric over the run, in `unit`. Null if the metric has no value, for example no_collision or not applicable. |
+| `unit` | Unit or null | - | - | `null` | SI unit of `value` and `threshold`. |
+| `first_violation_time_s` | float or null | s | ≥ 0, ≤ 300 | `null` | Time of the first violation. Null unless violated. |
+| `actor_id` | string or null | - | - | `null` | Other vehicle involved at the first violation, if any. |
+| `note` | string | - | length ≤ 300 | `""` | Explanation, if needed. |
+
+### SafetyEvaluation
+
+The safety oracle's judgement of one run.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `run_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Run that was judged. |
+| `scenario_hash` | string | - | matches `^[0-9a-f]{64}$` | required | Hash of the scenario that was run. |
+| `config_name` | string | - | length ≥ 1, length ≤ 32 | required | Oracle settings used. |
+| `config_hash` | string | - | matches `^[0-9a-f]{64}$` | required | Hash of the oracle settings used. |
+| `verdict` | Verdict | - | - | required | pass, fail or invalid. |
+| `invalid_reasons` | list of string | - | - | `[]` | Why the run or its data could not be judged. Empty unless some requirement is undetermined or the data is invalid. |
+| `metrics` | SafetyMetrics or null | - | - | `null` | All metrics. Null if the data could not be read at all. |
+| `requirement_results` | list of SafetyMetricResult | - | - | `[]` | One result per requirement, sorted by identifier. |
+| `first_violation_time_s` | float or null | s | ≥ 0, ≤ 300 | `null` | Earliest violation of any requirement. Null unless the verdict is fail. |
 
 ## Enumerations
 
@@ -487,13 +694,13 @@ Values: `emergency_braking`, `cut_in`, `stop_and_go`
 
 Quantities a safety requirement can constrain.
 
-Values: `no_collision`, `min_distance`, `min_time_to_collision`, `min_time_headway`
+Values: `no_collision`, `min_distance`, `min_time_to_collision`, `min_time_headway`, `max_brake_response_time`, `max_deceleration`, `max_jerk`, `max_time_below_critical_ttc`
 
 ### Unit
 
-SI units that a safety threshold can be expressed in.
+SI units that a safety threshold or metric value can be expressed in.
 
-Values: `m`, `s`
+Values: `m`, `s`, `m/s^2`, `m/s^3`
 
 ### TerminationReason
 
@@ -509,9 +716,33 @@ Values: `free_driving`, `following`, `emergency_braking`, `stopped`
 
 ### FailureMode
 
-The most severe way in which a run violated its requirements.
+Kind of requirement violation, listed from most to least severe.
 
-Values: `collision`, `distance_violation`, `time_to_collision_violation`, `time_headway_violation`
+Values: `collision`, `distance_violation`, `time_to_collision_violation`, `time_headway_violation`, `brake_response_violation`, `critical_ttc_exposure_violation`, `deceleration_violation`, `jerk_violation`
+
+### SignatureEventKind
+
+Kinds of event in a failure signature's event pattern.
+
+Values: `scenario_event`, `controller_state`, `aeb_activated`, `aeb_released`, `requirement_violation`, `collision`
+
+### Verdict
+
+Outcome of judging one run against its safety requirements.
+
+Values: `pass`, `fail`, `invalid`
+
+### MetricStatus
+
+Whether a metric could be computed, and how its value is to be read.
+
+Values: `valid`, `lower_bound`, `not_applicable`, `invalid`
+
+### RequirementStatus
+
+Outcome of one requirement.
+
+Values: `satisfied`, `violated`, `undetermined`
 
 ### FaultType
 
