@@ -1,4 +1,4 @@
-"""Tests for the ``autotrace-ai simulate`` command."""
+"""Tests for the ``autotrace-ai simulate`` and ``compare`` commands."""
 
 import json
 import runpy
@@ -8,9 +8,12 @@ from typing import Any
 import pytest
 
 from autotrace_ai.cli import main
-from tests.conftest import REPO_ROOT, SCENARIO_DIR
+from autotrace_ai.ground_truth import FaultType
+from tests.conftest import FAULT_DIR, REPO_ROOT, SCENARIO_DIR
 
 EMERGENCY = str(SCENARIO_DIR / "emergency_braking.json")
+STOP_AND_GO = str(SCENARIO_DIR / "stop_and_go.json")
+BIAS = str(FAULT_DIR / "distance_observation_bias.json")
 
 
 def test_simulate_prints_a_summary(capsys: pytest.CaptureFixture[str]) -> None:
@@ -103,6 +106,22 @@ def test_smoke_example_runs(capsys: pytest.CaptureFixture[str]) -> None:
     assert "emergency_braking_highway:" in capsys.readouterr().out
 
 
+def test_paired_fault_example_runs(capsys: pytest.CaptureFixture[str]) -> None:
+    runpy.run_path(str(REPO_ROOT / "examples" / "paired_fault_run.py"), run_name="__main__")
+    out = capsys.readouterr().out
+    assert "F02 +8 m : collision at 8.55 s" in out
+    assert "identical to the nominal run: True" in out
+
+
+def test_severity_sweep_example_runs() -> None:
+    module = runpy.run_path(str(REPO_ROOT / "examples" / "fault_severity_sweep.py"))
+    rows = module["sweep"](["stop_and_go"], {FaultType.DISTANCE_OBSERVATION_BIAS: (8.0,)})
+    assert rows[2:] == [
+        "| stop_and_go | F00 nominal | completed | 4.96 | - |",
+        "| stop_and_go | F02 +8 m | collision at 8.55 s | 0.00 | - |",
+    ]
+
+
 def test_summary_reports_controller_states_and_aeb(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["simulate", EMERGENCY]) == 0
     out = capsys.readouterr().out
@@ -144,3 +163,68 @@ def test_simulate_writes_a_plot(tmp_path: Path, capsys: pytest.CaptureFixture[st
     assert main(["simulate", EMERGENCY, "--plot", str(path)]) == 0
     assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     assert f"plot          : {path}" in capsys.readouterr().out
+
+
+# --- compare ------------------------------------------------------------------------
+
+
+def test_compare_reports_both_runs(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["compare", STOP_AND_GO, "--fault", BIAS]) == 0
+    out = capsys.readouterr().out
+    assert "fault         : F02 distance_observation_bias, bias +8 m, active from 0 s" in out
+    assert "(same for both runs)" in out
+    assert "collision at 8.55 s" in out  # the fault run
+    assert "completed" in out  # the nominal run
+    assert "first effect  : controller signals differ from 0.00 s" in out
+    assert "no safety verdicts" in out
+
+
+def test_compare_restoring_the_faulty_component_removes_the_effect(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    arguments = ["compare", STOP_AND_GO, "--fault", BIAS, "--restore", "distance_sensing"]
+    assert main(arguments) == 0
+    out = capsys.readouterr().out
+    assert "restored      : distance_sensing" in out
+    assert "effect        : none; the two runs are bit-identical" in out
+
+
+def test_compare_writes_a_plot(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    plot = tmp_path / "pair.png"
+    assert main(["compare", "--scenario", STOP_AND_GO, "--fault", BIAS, "--plot", str(plot)]) == 0
+    assert plot.read_bytes().startswith(b"\x89PNG")
+    assert f"plot          : {plot}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["compare", "--fault", BIAS],
+        ["compare", STOP_AND_GO, "--fault", "missing.json"],
+        ["compare", STOP_AND_GO, "--fault", EMERGENCY],  # not a fault file
+        ["compare", STOP_AND_GO, "--fault", BIAS, "--seed", "-3"],
+    ],
+)
+def test_compare_rejects_invalid_input(
+    arguments: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(arguments) == 2
+    assert "error:" in capsys.readouterr().err
+
+
+def test_compare_needs_a_fault_and_a_known_component() -> None:
+    with pytest.raises(SystemExit):
+        main(["compare", STOP_AND_GO])
+    with pytest.raises(SystemExit):
+        main(["compare", STOP_AND_GO, "--fault", BIAS, "--restore", "steering"])
+
+
+def test_compare_refuses_an_infeasible_scenario(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = json.loads((SCENARIO_DIR / "emergency_braking.json").read_text(encoding="utf-8"))
+    data["ego"]["initial_position_m"] = 1.0  # rear of the ego before the road start
+    path = tmp_path / "scenario.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert main(["compare", str(path), "--fault", BIAS]) == 2
+    assert "not feasible" in capsys.readouterr().err

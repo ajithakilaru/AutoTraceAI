@@ -18,6 +18,7 @@ from typing import Protocol, runtime_checkable
 
 from autotrace_ai.ground_truth.faults import FaultConfig
 from autotrace_ai.ground_truth.reference import GroundTruthTrace, SafetyMetricResult, WorldState
+from autotrace_ai.schemas.intervention import Intervention
 from autotrace_ai.schemas.safety import SafetyRequirement
 from autotrace_ai.schemas.scenario import ScenarioConfig
 from autotrace_ai.schemas.telemetry import (
@@ -76,10 +77,23 @@ class ObservationProcessor(Protocol):
 
 @runtime_checkable
 class FaultInjector(Protocol):
-    """Applies the configured fault to observations and commands."""
+    """Applies the configured fault to observations and commands.
 
-    def reset(self, fault: FaultConfig, scenario: ScenarioConfig) -> None:
-        """Prepare for a new run. With a nominal ``fault`` the injector changes nothing."""
+    Only the execution layer holds an injector. It is never passed to the controller
+    or to a blind component, because it carries the hidden fault configuration.
+    """
+
+    def reset(
+        self,
+        fault: FaultConfig,
+        scenario: ScenarioConfig,
+        intervention: Intervention | None = None,
+    ) -> None:
+        """Prepare for a new run and clear all buffers.
+
+        With a nominal ``fault`` the injector changes nothing. Components restored by
+        ``intervention`` behave nominally whatever ``fault`` says.
+        """
         ...
 
     def apply_to_observation(

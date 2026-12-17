@@ -18,11 +18,13 @@ passed on Linux (GitHub Actions `ubuntu-latest`, no display) on 2026-12-16.
 | `IdealLeadObservationProcessor` | `simulation.observation` | Fault-free lead-vehicle sensor computed from true state. |
 | `AccAebController` | `control.controller` | The ACC/AEB controller under test, see [controllers.md](controllers.md). Simulation-only. |
 | `ConstantAccelerationController` | `simulation.controllers` | Open-loop test controller for kinematic checks and provoking collisions. |
-| `run_scenario` | `simulation.runner` | Closed loop of backend, sensor and controller; returns telemetry and true-state trace. |
-| `plot_run` | `simulation.plots` | PNG telemetry plot of one run, evaluated from ground truth. |
-| `autotrace-ai simulate` | `cli` | Command line front end. |
+| `run_scenario` | `simulation.runner` | Closed loop of backend, sensor, optional fault injector and controller; returns telemetry, true-state trace and signal trace. |
+| `plot_run`, `plot_pair` | `simulation.plots` | PNG telemetry plot of one run, or of a nominal and a faulty run, evaluated from ground truth. |
+| Scenario builders, feasibility | `scenarios` | Build the three scenario types with optional background traffic; check feasibility. See [below](#scenario-builders-and-feasibility). |
+| `SyntheticFaultInjector`, `run_pair` | `faults` | Fault injection and paired runs, see [faults.md](faults.md). |
+| `autotrace-ai simulate`, `compare` | `cli` | Command line front end. |
 
-No fault is injected and no safety metric is computed in this phase.
+No safety metric is computed yet (Phase 7).
 
 ## Physics rate and control rate
 
@@ -104,6 +106,72 @@ All changes are made in the adapter module; HighwayEnv itself is not modified.
   reference with a small lag, the actual manoeuvre ends slightly after `duration_s`;
   the tests allow 1.5 s for it to settle within 5 cm.
 - Actors never react to the ego.
+
+## Scenario builders and feasibility
+
+`autotrace_ai.scenarios` builds scenarios in code. It is public and blind: it imports
+no ground truth and no fault.
+
+| Builder | Main parameters (defaults reproduce the example file) |
+|---|---|
+| `emergency_braking(parameters, ...)` | ego and lead speed (30 m/s), initial gap (55 m), braking start (5 s), lead deceleration (8 m/s²), final lead speed (0) |
+| `cut_in(parameters, ...)` | ego speed (25 m/s), cut-in speed (22 m/s), longitudinal gap (40 m), lane change start and duration (4 s, 3 s), optional slow-down (to 18 m/s from 8 s) |
+| `stop_and_go(parameters, ...)` | ego and lead speed (10 m/s), gap (20 m), stop-and-go cycles (stop at 3 s and 18 s, resume at 10 s and 25 s), braking and acceleration rates |
+
+Every builder takes the controller tuning (for example `v1_clean`), the set speed,
+lane count, duration, seed and name. It returns a validated scenario and refuses an
+infeasible one. With default arguments each builder returns exactly the scenario in
+`configs/scenarios/`, same hash included (tested). Actor behaviour is scheduled
+explicitly as speed and lane change events; no actor reacts to the ego.
+
+### Background traffic
+
+A traffic actor with `background: true` is optional traffic:
+
+- It can have its own scheduled events.
+- The scenario-type rules (a hard-braking lead, a vehicle cutting in, a lead that stops
+  and goes) ignore it.
+- `ScenarioConfig.without_background()` removes it with its events and always leaves a
+  valid scenario of the same type. Scenario minimization (Phase 10) relies on this.
+
+Helpers:
+
+- `background_traffic(...)` creates evenly spaced vehicles at one speed per lane. With
+  a speed spread, each lane's speed is drawn from a generator seeded by the caller.
+- `with_background(scenario, actors, events)` adds them to a scenario.
+
+Example files: `emergency_braking_traffic.json` and `cut_in_traffic.json`. In both, the
+traffic stays out of the ego lane, and the ego's true trajectory is bit-identical with
+and without it (tested).
+
+### Feasibility
+
+Schema validation checks values and static consistency. `check_feasibility(scenario)`
+also looks at what the scripted traffic will do. It predicts every actor's motion with
+the backend's own rule (latest started speed event, explicit Euler at `time_step_s`,
+speed floored at zero) and reports:
+
+- a vehicle that starts partly before the start of the road;
+- a traffic actor that starts in the ego lane behind the ego. The controller does not
+  observe rearward, and scripted actors do not react;
+- a lane change while the actor is slower than 0.5 m/s, the slowest speed at which the
+  backend steers a scripted actor (a test ties the two constants together);
+- two scripted actors that come closer than 1 m (bumper to bumper) in a shared lane. A
+  lane-changing actor occupies both lanes.
+
+Builders, `run_experiment`, `run_pair` and `autotrace-ai compare` refuse an infeasible
+scenario with `ScenarioFeasibilityError`. `simulate` still runs any valid scenario.
+
+How well the prediction matches the simulator (tested against the backend):
+
+- straight motion: exact;
+- during a lane change: within 0.12 m and 0.08 m/s, because the vehicle's heading slows
+  its motion along the road; the 1 m margin covers this.
+
+The ego is not predicted: its motion depends on the controller under test, and an ego
+collision is a test outcome, not an infeasible scenario. Rules that would need the ego's
+future position, such as an actor changing into the ego lane behind the ego, are not
+checked.
 
 ## Simplified dynamics and sensing
 
@@ -238,6 +306,10 @@ uv run autotrace-ai simulate configs/scenarios/cut_in.json --gif data/demo/cut_i
 
 # Minimal Python example
 uv run python examples/simulation_smoke.py
+
+# Nominal and faulty run of one scenario, same seed (see faults.md)
+uv run autotrace-ai compare configs/scenarios/stop_and_go.json --fault configs/faults/distance_observation_bias.json
+uv run python examples/paired_fault_run.py
 ```
 
 The scenario file can also be given as `--scenario FILE` instead of positionally.

@@ -1,0 +1,173 @@
+{
+  "schema_version": 1,
+  "name": "emergency_braking_traffic",
+  "description": "Emergency braking of the lead with background traffic in the two left lanes; one background vehicle slows down.",
+  "scenario_type": "emergency_braking",
+  "lane_count": 3,
+  "lane_width_m": 3.5,
+  "ego": {
+    "length_m": 5.0,
+    "width_m": 2.0,
+    "max_speed_mps": 50.0,
+    "max_acceleration_mps2": 3.0,
+    "max_deceleration_mps2": 9.0,
+    "initial_position_m": 10.0,
+    "initial_lane_index": 0,
+    "initial_speed_mps": 30.0
+  },
+  "actors": [
+    {
+      "actor_id": "bg_l1_0",
+      "vehicle": {
+        "length_m": 5.0,
+        "width_m": 2.0,
+        "max_speed_mps": 50.0,
+        "max_acceleration_mps2": 3.0,
+        "max_deceleration_mps2": 9.0,
+        "initial_position_m": 20.0,
+        "initial_lane_index": 1,
+        "initial_speed_mps": 28.0
+      },
+      "background": true
+    },
+    {
+      "actor_id": "bg_l1_1",
+      "vehicle": {
+        "length_m": 5.0,
+        "width_m": 2.0,
+        "max_speed_mps": 50.0,
+        "max_acceleration_mps2": 3.0,
+        "max_deceleration_mps2": 9.0,
+        "initial_position_m": 65.0,
+        "initial_lane_index": 1,
+        "initial_speed_mps": 28.0
+      },
+      "background": true
+    },
+    {
+      "actor_id": "bg_l1_2",
+      "vehicle": {
+        "length_m": 5.0,
+        "width_m": 2.0,
+        "max_speed_mps": 50.0,
+        "max_acceleration_mps2": 3.0,
+        "max_deceleration_mps2": 9.0,
+        "initial_position_m": 110.0,
+        "initial_lane_index": 1,
+        "initial_speed_mps": 28.0
+      },
+      "background": true
+    },
+    {
+      "actor_id": "bg_l2_0",
+      "vehicle": {
+        "length_m": 5.0,
+        "width_m": 2.0,
+        "max_speed_mps": 50.0,
+        "max_acceleration_mps2": 3.0,
+        "max_deceleration_mps2": 9.0,
+        "initial_position_m": 40.0,
+        "initial_lane_index": 2,
+        "initial_speed_mps": 32.0
+      },
+      "background": true
+    },
+    {
+      "actor_id": "bg_l2_1",
+      "vehicle": {
+        "length_m": 5.0,
+        "width_m": 2.0,
+        "max_speed_mps": 50.0,
+        "max_acceleration_mps2": 3.0,
+        "max_deceleration_mps2": 9.0,
+        "initial_position_m": 90.0,
+        "initial_lane_index": 2,
+        "initial_speed_mps": 32.0
+      },
+      "background": true
+    },
+    {
+      "actor_id": "lead",
+      "vehicle": {
+        "length_m": 5.0,
+        "width_m": 2.0,
+        "max_speed_mps": 50.0,
+        "max_acceleration_mps2": 3.0,
+        "max_deceleration_mps2": 9.0,
+        "initial_position_m": 70.0,
+        "initial_lane_index": 0,
+        "initial_speed_mps": 30.0
+      },
+      "background": false
+    }
+  ],
+  "events": [
+    {
+      "actor_id": "lead",
+      "start_time_s": 5.0,
+      "event_type": "speed_change",
+      "target_speed_mps": 0.0,
+      "acceleration_mps2": 8.0
+    },
+    {
+      "actor_id": "bg_l2_0",
+      "start_time_s": 6.0,
+      "event_type": "speed_change",
+      "target_speed_mps": 25.0,
+      "acceleration_mps2": 2.0
+    }
+  ],
+  "simulation": {
+    "duration_s": 20.0,
+    "time_step_s": 0.05,
+    "control_period_s": 0.1,
+    "seed": 42
+  },
+  "controller": {
+    "controller_type": "acc_aeb",
+    "desired_speed_mps": 30.0,
+    "parameters": {
+      "name": "v1_clean",
+      "time_headway_s": 1.8,
+      "standstill_distance_m": 4.0,
+      "speed_gain_per_s": 0.4,
+      "gap_gain_per_s2": 0.25,
+      "relative_speed_gain_per_s": 0.6,
+      "max_acceleration_mps2": 2.0,
+      "max_deceleration_mps2": 3.5,
+      "max_jerk_mps3": 2.5,
+      "standstill_speed_mps": 0.1,
+      "standstill_hold_deceleration_mps2": 1.0,
+      "drive_off_acceleration_mps2": 0.3,
+      "aeb_enabled": true,
+      "aeb_ttc_threshold_s": 1.5,
+      "aeb_trigger_deceleration_mps2": 5.0,
+      "aeb_deceleration_mps2": 8.0,
+      "aeb_min_closing_speed_mps": 0.5,
+      "aeb_distance_margin_m": 2.0
+    }
+  },
+  "safety_requirements": [
+    {
+      "requirement_id": "SR-001",
+      "description": "The ego shall not collide with any vehicle.",
+      "metric": "no_collision",
+      "threshold": null,
+      "unit": null
+    },
+    {
+      "requirement_id": "SR-002",
+      "description": "Time-to-collision shall stay at or above 1.5 s.",
+      "metric": "min_time_to_collision",
+      "threshold": 1.5,
+      "unit": "s"
+    },
+    {
+      "requirement_id": "SR-003",
+      "description": "The gap to the lead vehicle shall stay at or above 2 m.",
+      "metric": "min_distance",
+      "threshold": 2.0,
+      "unit": "m"
+    }
+  ]
+}

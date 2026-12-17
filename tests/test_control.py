@@ -27,7 +27,7 @@ from autotrace_ai.schemas import (
     load_json,
     load_scenario,
 )
-from tests.conftest import REPO_ROOT, SCENARIO_DIR, SCENARIO_NAMES
+from tests.conftest import REPO_ROOT, SCENARIO_DIR
 
 V1_CLEAN = REPO_ROOT / "configs" / "controllers" / "v1_clean.json"
 PERIOD_S = 0.1
@@ -77,8 +77,8 @@ def settle(controller: AccAebController, observation: VehicleObservation, steps:
 def test_v1_clean_is_the_tuning_of_every_example_scenario() -> None:
     v1_clean = load_json(V1_CLEAN, ControllerParameters)
     assert v1_clean.name == "v1_clean"
-    for name in SCENARIO_NAMES:
-        assert load_scenario(SCENARIO_DIR / f"{name}.json").controller.parameters == v1_clean
+    for path in sorted(SCENARIO_DIR.glob("*.json")):
+        assert load_scenario(path).controller.parameters == v1_clean, path.name
 
 
 @pytest.mark.parametrize(

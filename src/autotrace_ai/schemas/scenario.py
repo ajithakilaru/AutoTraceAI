@@ -80,11 +80,18 @@ class VehicleConfig(StrictModel):
 class TrafficActorConfig(StrictModel):
     """A scripted traffic vehicle.
 
-    An actor keeps its speed and lane until a scenario event changes them.
+    An actor keeps its speed and lane until a scenario event changes them. A background
+    actor is optional traffic: the scenario type does not depend on it, so removing it
+    and its events leaves a valid scenario of the same type.
     """
 
     actor_id: ActorId = Field(description="Unique identifier. 'ego' is reserved.")
     vehicle: VehicleConfig = Field(description="The actor's vehicle.")
+    background: bool = Field(
+        default=False,
+        description="Optional background traffic. The scenario-type rule ignores it, and "
+        "scenario minimization may remove it together with its events.",
+    )
 
     @field_validator("actor_id")
     @classmethod
@@ -417,10 +424,15 @@ class ScenarioConfig(StrictModel):
                 lane[actor_id] = event.target_lane_index
                 lane_free_from_s[actor_id] = end_time_s
 
+        # The scenario-type rule must hold without background actors, so that removing
+        # them never invalidates the scenario.
+        principal = {actor.actor_id for actor in self.actors if not actor.background}
+        enters_ego_lane &= principal
         leads = {
             actor_id
             for actor_id, vehicle in vehicles.items()
-            if vehicle.initial_lane_index == self.ego.initial_lane_index
+            if actor_id in principal
+            and vehicle.initial_lane_index == self.ego.initial_lane_index
             and vehicle.initial_position_m > self.ego.initial_position_m
         }
         if self.scenario_type is ScenarioType.EMERGENCY_BRAKING and not leads & hard_brakers:
@@ -435,6 +447,18 @@ class ScenarioConfig(StrictModel):
                 "stop_and_go needs a vehicle ahead in the ego lane that both slows down "
                 "and speeds up"
             )
+
+    def without_background(self) -> "ScenarioConfig":
+        """Return a copy without the background actors and their events.
+
+        The result is validated again. It is always valid, because the scenario-type
+        rule is checked on the other actors only.
+        """
+        background = {actor.actor_id for actor in self.actors if actor.background}
+        data = self.model_dump(mode="json")
+        data["actors"] = [a for a in data["actors"] if a["actor_id"] not in background]
+        data["events"] = [e for e in data["events"] if e["actor_id"] not in background]
+        return ScenarioConfig.model_validate(data)
 
     def scenario_hash(self) -> str:
         """Return the deterministic SHA-256 identifier of this scenario.

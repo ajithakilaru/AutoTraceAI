@@ -19,6 +19,8 @@ uv run mypy                # strict type check of src and tests
 uv run python -m autotrace_ai.data_dictionary   # regenerate docs/data_dictionary.md
 uv run autotrace-ai simulate configs/scenarios/cut_in.json   # headless run
 uv run autotrace-ai simulate configs/scenarios/cut_in.json --plot data/plots/cut_in.png
+uv run autotrace-ai compare configs/scenarios/stop_and_go.json --fault configs/faults/distance_observation_bias.json   # paired nominal/fault run
+uv run python examples/fault_severity_sweep.py   # observed outcomes per fault severity
 uv run python -m tests.golden_runs   # regenerate golden run digests (deliberately only)
 uv add <pkg>               # add a runtime dependency
 uv add --dev <pkg>         # add a development dependency
@@ -35,12 +37,16 @@ never hard-code path separators.
 - `src/autotrace_ai/schemas/`: public domain models. `src/autotrace_ai/ground_truth/`:
   hidden models (fault configuration, true state). `src/autotrace_ai/interfaces/`:
   Protocols between components.
+- `src/autotrace_ai/scenarios/`: scenario builders, background traffic and feasibility
+  checks (public). `src/autotrace_ai/faults/`: synthetic fault mechanisms, delay
+  buffers, the injector and paired experiments (execution layer, reads ground truth).
 - `configs/`: project settings (YAML) and example scenarios, controller tunings and
-  faults (JSON). Every example scenario embeds `configs/controllers/v1_clean.json`; a
-  test checks they agree.
+  faults (JSON), including fault severity variants. Every scenario file in
+  `configs/scenarios` embeds `configs/controllers/v1_clean.json`; a test checks they
+  agree.
 - `tests/`: pytest suite.
-- `docs/`: requirements, architecture, simulation, controllers, roadmap, limitations,
-  decisions, data dictionary.
+- `docs/`: requirements, architecture, simulation, controllers, faults, roadmap,
+  limitations, decisions, data dictionary.
 - `examples/`: runnable examples, checked by mypy and run by a test.
 - `data/`: run outputs. Git-ignored; never commit it.
 
@@ -80,10 +86,14 @@ never hard-code path separators.
 - Separate simulation ground truth from diagnostic and ML inputs, in code and in storage.
 - Never expose injected fault labels or hidden fault configurations to blind diagnosis
   algorithms. Ground truth is used only to score a diagnosis after it has been made.
-- Code in `schemas`, `interfaces/blind.py`, `simulation/controllers.py`, `control`,
-  `diagnosis`, `counterfactual`, `minimization`, `regression`, `agents` and `dashboard`
-  must not import `autotrace_ai.ground_truth` or `autotrace_ai.faults`, and must use
-  absolute imports. `tests/test_boundary.py` enforces this; do not weaken that test.
+- Code in `schemas`, `scenarios`, `interfaces/blind.py`, `simulation/controllers.py`,
+  `control`, `diagnosis`, `counterfactual`, `minimization`, `regression`, `agents` and
+  `dashboard` must not import `autotrace_ai.ground_truth` or `autotrace_ai.faults`, and
+  must use absolute imports. Only the execution layer (`ground_truth`, `faults`,
+  `interfaces/execution.py`, `cli.py`) and `data_dictionary.py` may import fault
+  labels. `tests/test_boundary.py` enforces both; do not weaken that test.
+- Synthetic faults are research constructs. A fault being active is not a failure:
+  never mark a run as failed because a fault was injected.
 - True distances and speeds are hidden too, not only fault labels. The blind side
   learns about a failure through `FailureSignature` only.
 

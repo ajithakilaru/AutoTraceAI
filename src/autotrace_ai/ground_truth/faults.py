@@ -1,22 +1,45 @@
-"""Fault configuration and experiment labels. Never visible to blind diagnosis."""
+"""Fault configuration and experiment labels. Never visible to blind diagnosis.
+
+The faults are synthetic research constructs: simple, parametric perturbations chosen
+to create diagnosable failure mechanisms in simulation. They are not models of real
+component failures and carry no field data.
+"""
 
 from enum import StrEnum
-from typing import Literal, Self
+from typing import Final, Literal, Self
 
 from pydantic import Field, model_validator
 
 from autotrace_ai.hashing import canonical_json, sha256_hex
 from autotrace_ai.schemas.base import MAX_SCENARIO_DURATION_S, RunId, Sha256Hex, StrictModel
+from autotrace_ai.schemas.intervention import Intervention
 from autotrace_ai.schemas.scenario import ScenarioConfig
 
 
 class FaultType(StrEnum):
-    """Nominal operation and the synthetic fault mechanisms that can be injected."""
+    """Nominal operation and the synthetic fault mechanisms that can be injected.
+
+    Each has a short code: F00 nominal, F01 braking response delay, F02 distance
+    observation bias, F03 relative velocity observation delay.
+    """
 
     NOMINAL = "nominal"
     BRAKING_RESPONSE_DELAY = "braking_response_delay"
     DISTANCE_OBSERVATION_BIAS = "distance_observation_bias"
     RELATIVE_VELOCITY_OBSERVATION_DELAY = "relative_velocity_observation_delay"
+
+    @property
+    def code(self) -> str:
+        """Short code of the mechanism, ``F00`` to ``F03``."""
+        return FAULT_CODES[self]
+
+
+FAULT_CODES: Final[dict[FaultType, str]] = {
+    FaultType.NOMINAL: "F00",
+    FaultType.BRAKING_RESPONSE_DELAY: "F01",
+    FaultType.DISTANCE_OBSERVATION_BIAS: "F02",
+    FaultType.RELATIVE_VELOCITY_OBSERVATION_DELAY: "F03",
+}
 
 
 _DELAY_FAULTS = frozenset(
@@ -27,10 +50,13 @@ _DELAY_FAULTS = frozenset(
 class FaultConfig(StrictModel):
     """The fault injected into a run, or nominal operation.
 
-    * ``braking_response_delay``: braking commands reach the vehicle ``delay_s`` late.
-    * ``distance_observation_bias``: ``bias_m`` is added to the observed lead distance.
-    * ``relative_velocity_observation_delay``: the observed relative speed is
+    * ``braking_response_delay`` (F01): braking commands reach the vehicle ``delay_s`` late.
+    * ``distance_observation_bias`` (F02): ``bias_m`` is added to the observed lead distance.
+    * ``relative_velocity_observation_delay`` (F03): the observed relative speed is
       ``delay_s`` old.
+
+    The severity is ``delay_s`` or ``bias_m``. Exact semantics, including buffer
+    initialisation, are in ``docs/faults.md``.
     """
 
     fault_type: FaultType = Field(description="Mechanism to inject; 'nominal' for none.")
@@ -100,4 +126,9 @@ class ExperimentGroundTruth(StrictModel):
     run_id: RunId = Field(description="Run the label belongs to.")
     scenario_hash: Sha256Hex = Field(description="Hash of the scenario that was run.")
     experiment_hash: Sha256Hex = Field(description="Hash of scenario plus fault.")
-    fault: FaultConfig = Field(description="The fault that was injected.")
+    fault: FaultConfig = Field(description="The fault that was configured.")
+    intervention: Intervention = Field(
+        default_factory=Intervention,
+        description="Components forced to nominal behaviour in this run. A configured "
+        "fault on a restored component was not active.",
+    )

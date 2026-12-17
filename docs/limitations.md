@@ -6,12 +6,15 @@ in every phase.
 
 ## Project status
 
-- On 2026-12-17 scenarios can be simulated in HighwayEnv with the simulation-only
-  ACC/AEB controller. Faults cannot be injected yet and no safety metrics are computed.
-- The example scenarios have been run nominally with the v1_clean tuning: all three
-  completed without a collision and with a true gap of at least 4.96 m; a
-  constant-speed ego collided in all three. The fault magnitudes in `configs/faults/`
-  have not been run.
+- On 2026-12-17 scenarios can be built, simulated in HighwayEnv with the
+  simulation-only ACC/AEB controller, and run in nominal and fault-injected pairs. No
+  safety metrics are computed yet (Phase 7), and runs are kept in memory only (storage in
+  Phase 6).
+- The three original example scenarios complete nominally with the v1_clean tuning; a
+  constant-speed ego collides in all three. Every sample fault configuration has been run.
+  Collisions occur with F01 1.5 s, F02 +8 m and F03 2.0 s in specific scenarios. One
+  scenario, `cut_in_close`, collides without any fault. The outcomes and the faults that
+  did not behave as expected are in [faults.md](faults.md#observed-behaviour).
 
 ## Simulation assumptions
 
@@ -51,8 +54,16 @@ in every phase.
 - **Scripted actors.** Traffic actors hold speed and lane until an event changes them,
   and they do not react to the ego.
 - **Simplified events.** A speed change uses one constant rate and a lane change one
-  fixed duration. Event validation assumes that each speed change has finished before
-  the next one for the same actor begins; it does not check this.
+  fixed duration. Schema validation assumes that each speed change has finished before
+  the next one for the same actor begins; it does not check this. The feasibility check
+  predicts the actual speed profile, including overlapping speed changes.
+- **Feasibility is checked for traffic, not for the ego.** `check_feasibility` predicts
+  scripted actors only. A scenario in which the ego is bound to collide is feasible:
+  that is a test outcome. An actor changing into the ego lane behind the ego is not
+  detected. `simulate` runs scenarios without the feasibility check.
+- **Background traffic is non-reactive.** Background actors follow their schedule and
+  do not react to the ego or to each other; the feasibility check only makes sure they
+  do not collide with each other as scripted.
 - **One lead vehicle.** The observation describes only the nearest vehicle ahead in the
   ego lane, as a gap and a relative speed.
 - **Perfect ego odometry.** The ego's own position, speed and acceleration are treated
@@ -86,13 +97,28 @@ in every phase.
 
 ## Fault injection
 
-- Three mechanisms are defined: braking response delay, distance observation bias and
-  relative velocity observation delay. A run has at most one fault, with a constant
-  magnitude from its activation time onward. Combined, intermittent or drifting faults
-  cannot be expressed.
-- Injected faults are synthetic and parametric. They are not drawn from field data, and
-  their frequencies and magnitudes are chosen by the developer.
-- A diagnosis method tuned on these fault families may not generalise to faults outside them.
+- **Research constructs.** The faults are synthetic. Three mechanisms (F01 braking
+  response delay, F02 distance observation bias, F03 relative velocity observation
+  delay) act on one signal path each. They are parametric, not drawn from field data,
+  and their magnitudes are chosen by the developer.
+- **One constant fault per run.** A run has at most one fault, with a constant severity
+  from its activation on. Combined, intermittent, drifting or noise-like faults cannot be
+  expressed, and neither can faults of the ego's odometry or of lead detection.
+- **Definitions are choices.** F01 delays only the brake part of the command, and F03
+  restarts its buffer when the lead is lost. Other definitions would give other results
+  (see ADR-023 and [faults.md](faults.md)).
+- **Delay resolution.** Delays are resolved at the control period (0.1 s); a delay that
+  is not a multiple rounds up.
+- **Shared perception.** ACC and AEB read the same perceived observation, so an
+  observation fault defeats both. With F02 +8 m in stop-and-go the ego collides without
+  the AEB triggering.
+- **Fault does not mean failure, and failure does not mean fault.** Some active faults
+  make a run safer (negative F02 bias). F01 with 0.3 to 1.0 s enlarges the smallest gap
+  in stop-and-go. A scenario can fail with no fault (`cut_in_close`).
+- **No safety verdicts yet.** "Collision" and "smallest true gap" in this phase are
+  observations. Requirement violations are judged in Phase 7.
+- **Narrow generalisation.** A diagnosis method tuned on these fault families may not
+  generalise to faults outside them.
 
 ## Diagnosis and machine learning
 

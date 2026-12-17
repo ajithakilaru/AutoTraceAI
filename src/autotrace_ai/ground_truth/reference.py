@@ -18,6 +18,7 @@ from autotrace_ai.schemas.base import (
     StrictModel,
 )
 from autotrace_ai.schemas.safety import RequirementId, SafetyMetric, Unit
+from autotrace_ai.schemas.telemetry import ControllerAction, VehicleObservation
 
 
 class ActorState(StrictModel):
@@ -66,6 +67,49 @@ class GroundTruthTrace(StrictModel):
     run_id: RunId = Field(description="Run the trace belongs to.")
     samples: tuple[WorldState, ...] = Field(
         min_length=1, description="One world state per control step, in time order."
+    )
+
+    @model_validator(mode="after")
+    def _check_series(self) -> Self:
+        for expected_index, sample in enumerate(self.samples):
+            if sample.step_index != expected_index:
+                raise ValueError("samples must have consecutive step_index values starting at 0")
+        for previous, current in zip(self.samples, self.samples[1:], strict=False):
+            if current.time_s <= previous.time_s:
+                raise ValueError("sample time_s must increase strictly")
+        return self
+
+
+class SignalSample(StrictModel):
+    """The controller's signals at one control step, before and after the fault layer.
+
+    Pairs what a fault-free sensor reported with what the controller was given, and
+    what the controller commanded with what reached the vehicle. In a nominal run each
+    pair is equal. The difference shows a fault directly, so this is ground truth.
+    """
+
+    step_index: int = Field(ge=0, description="Control step number, starting at 0.")
+    time_s: float = Field(ge=0.0, le=MAX_SCENARIO_DURATION_S, description="Simulation time.")
+    true_observation: VehicleObservation = Field(
+        description="Observation of a fault-free sensor, from the true state."
+    )
+    perceived_observation: VehicleObservation = Field(
+        description="Observation given to the controller, after any observation fault."
+    )
+    commanded_action: ControllerAction = Field(description="Command issued by the controller.")
+    applied_action: ControllerAction = Field(
+        description="Command sent to the simulator, after any actuation fault. Recorded "
+        "also for the final step, where it was computed but not applied."
+    )
+
+
+class SignalTrace(StrictModel):
+    """True and perceived controller signals of a whole run, aligned with the telemetry."""
+
+    schema_version: Literal[1] = Field(default=1, description="Schema version.")
+    run_id: RunId = Field(description="Run the trace belongs to.")
+    samples: tuple[SignalSample, ...] = Field(
+        min_length=1, description="One sample per control step, in time order."
     )
 
     @model_validator(mode="after")

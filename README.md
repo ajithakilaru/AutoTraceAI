@@ -7,11 +7,12 @@ patterns with machine learning, tests candidate failure mechanisms by counterfac
 re-simulation, shrinks failing scenarios to minimal reproducers and turns them into
 regression tests.
 
-> **Status: Phase 4 of 15 complete.** The repository contains the project foundation,
-> the validated data schemas, the component interfaces, a HighwayEnv simulation backend
-> and a simulation-only ACC/AEB controller. Fault injection, safety metrics, ML, the
-> agent workflow and the dashboard are not implemented, and there are no benchmark
-> results. See the [roadmap](docs/roadmap.md).
+> **Status: Phase 5 of 15 complete.** The repository contains the project foundation,
+> the validated data schemas, the component interfaces, a HighwayEnv simulation backend,
+> a simulation-only ACC/AEB controller, scenario builders and synthetic fault injection
+> with paired nominal and faulty runs. Telemetry storage, safety metrics, ML, the agent
+> workflow and the dashboard are not implemented, and there are no benchmark results.
+> See the [roadmap](docs/roadmap.md).
 
 > **Simulation only.** The controllers in this project exist to produce interesting
 > failures in a simulator. They are not production driving software and must not be
@@ -50,13 +51,27 @@ ground-truth store and is used only to score the diagnosis afterwards.
   control, an emergency braking supervisor that overrides it, jerk limits, explicit
   states, and a nominal tuning `v1_clean`. Its state and requests are recorded in the
   telemetry. See [docs/controllers.md](docs/controllers.md).
+- **Scenario builders** for emergency braking, cut-in and stop-and-go with scheduled
+  actor behaviour, optional seeded background traffic and feasibility checks of the
+  initial placement. See [docs/simulation.md](docs/simulation.md).
+- **Synthetic fault injection** as a research construct: a braking response delay,
+  a distance observation bias and a relative velocity observation delay, each with a
+  configurable severity and onset, time-indexed delay buffers, and per-component
+  interventions that restore nominal behaviour for later counterfactual tests. The
+  injected fault stays in the execution layer; every run records both the true and the
+  controller-observed signals. A fault being active is not a failure: some faulty runs
+  stay safe, and one sample scenario collides without any fault. See
+  [docs/faults.md](docs/faults.md).
 
 ```bash
 uv run autotrace-ai simulate configs/scenarios/emergency_braking.json --plot data/plots/emergency_braking.png
 uv run autotrace-ai simulate configs/scenarios/cut_in.json --gif data/demo/cut_in.gif
+uv run autotrace-ai compare configs/scenarios/stop_and_go.json --fault configs/faults/distance_observation_bias.json --plot data/plots/F02_stop_and_go.png
 ```
 
 ![Emergency braking with v1_clean: speed, gap, acceleration and controller state](docs/images/controllers/emergency_braking.png)
+
+![Stop-and-go, nominal run against a +8 m distance observation bias](docs/images/faults/F02_stop_and_go.png)
 
 ```python
 from pathlib import Path
@@ -83,7 +98,8 @@ uv run python -m autotrace_ai.data_dictionary   # regenerate docs/data_dictionar
 
 ```
 configs/            project settings, example scenarios, controller tunings and faults
-docs/               requirements, architecture, simulation, roadmap, limitations, decisions
+docs/               requirements, architecture, simulation, controllers, faults, roadmap,
+                    limitations, decisions
 examples/           runnable examples
 src/autotrace_ai/   the package, one subpackage per responsibility
 tests/              pytest suite
@@ -96,6 +112,7 @@ tests/              pytest suite
 - [Data dictionary](docs/data_dictionary.md): every schema field with unit and range
 - [Simulation](docs/simulation.md): HighwayEnv backend, timing, model limits, demo commands
 - [Controllers](docs/controllers.md): ACC/AEB equations, states, parameters, results and plots
+- [Faults](docs/faults.md): synthetic fault mechanisms, buffers, interventions and observed outcomes
 - [Roadmap](docs/roadmap.md): development phases and their status
 - [Limitations](docs/limitations.md): simulation assumptions and research limits
 - [Decisions](docs/decisions.md): architecture decision records

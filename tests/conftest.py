@@ -10,12 +10,27 @@ SCENARIO_DIR = REPO_ROOT / "configs" / "scenarios"
 FAULT_DIR = REPO_ROOT / "configs" / "faults"
 
 SCENARIO_NAMES = ["emergency_braking", "cut_in", "stop_and_go"]
+TRAFFIC_SCENARIO_NAMES = ["emergency_braking_traffic", "cut_in_traffic"]
+"""Example scenarios with background traffic, built with the scenario builders."""
+NOMINAL_FAILURE_SCENARIO_NAMES = ["cut_in_close"]
+"""Example scenarios in which the nominal controller collides, without any fault."""
+ALL_SCENARIO_NAMES = SCENARIO_NAMES + TRAFFIC_SCENARIO_NAMES + NOMINAL_FAILURE_SCENARIO_NAMES
+
 FAULT_NAMES = [
     "nominal",
     "braking_response_delay",
     "distance_observation_bias",
     "relative_velocity_observation_delay",
 ]
+"""One example per fault type; each file is named after its fault type."""
+FAULT_VARIANT_NAMES = [
+    "braking_response_delay_severe",
+    "braking_response_delay_late_onset",
+    "distance_observation_bias_mild",
+    "distance_observation_bias_conservative",
+    "relative_velocity_observation_delay_severe",
+]
+"""Further sample severities and activation times."""
 
 JsonDict = dict[str, Any]
 

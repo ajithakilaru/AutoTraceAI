@@ -16,6 +16,7 @@ PACKAGE_DIR = REPO_ROOT / "src" / "autotrace_ai"
 
 BLIND_PATHS = [
     "schemas",
+    "scenarios",
     "interfaces/blind.py",
     "simulation/controllers.py",
     "control",
@@ -27,6 +28,18 @@ BLIND_PATHS = [
     "dashboard",
 ]
 FORBIDDEN_PREFIXES = ("autotrace_ai.ground_truth", "autotrace_ai.faults")
+
+# Fault labels and fault configurations are visible to the simulation execution layer
+# and, later, the benchmark evaluator only. These are the only modules that may import
+# them; the ground_truth package root re-exports them, so importing it counts too.
+FAULT_MODULES = ("autotrace_ai.ground_truth.faults", "autotrace_ai.faults")
+FAULT_READERS = [
+    "ground_truth",  # defines the fault schemas
+    "faults",  # fault injection and experiment execution
+    "interfaces/execution.py",  # the FaultInjector protocol
+    "cli.py",  # operator front end of the execution layer: `compare`
+    "data_dictionary.py",  # documents the private schemas
+]
 
 ALL_MODELS = data_dictionary.PUBLIC_MODELS + data_dictionary.PRIVATE_MODELS
 
@@ -62,11 +75,28 @@ def test_blind_code_does_not_import_ground_truth(relative: str) -> None:
 
 def test_importing_public_code_does_not_load_ground_truth() -> None:
     code = (
-        "import sys, autotrace_ai.schemas, autotrace_ai.interfaces.blind; "
-        "sys.exit(any(m.startswith('autotrace_ai.ground_truth') for m in sys.modules))"
+        "import sys, autotrace_ai.schemas, autotrace_ai.scenarios, autotrace_ai.control, "
+        "autotrace_ai.interfaces.blind; "
+        "sys.exit(any(m.startswith(('autotrace_ai.ground_truth', 'autotrace_ai.faults')) "
+        "for m in sys.modules))"
     )
     completed = subprocess.run([sys.executable, "-c", code], check=False)
     assert completed.returncode == 0
+
+
+def _reads_fault_labels(module: str) -> bool:
+    return module == "autotrace_ai.ground_truth" or module.startswith(FAULT_MODULES)
+
+
+def test_only_the_execution_layer_imports_fault_labels() -> None:
+    allowed = {path for relative in FAULT_READERS for path in _python_files(relative)}
+    readers = sorted(
+        path.relative_to(PACKAGE_DIR).as_posix()
+        for path in PACKAGE_DIR.rglob("*.py")
+        if path not in allowed
+        and any(_reads_fault_labels(module) for module, _ in _imported_modules(path))
+    )
+    assert readers == [], f"modules outside the execution layer read fault labels: {readers}"
 
 
 def test_public_models_have_no_fault_fields() -> None:

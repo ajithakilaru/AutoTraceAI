@@ -51,8 +51,12 @@ the metric: `threshold` and `value`, whose unit is given by the neighbouring `un
 | Tier | Package | Who may read it |
 |---|---|---|
 | Public | `autotrace_ai.schemas` | Every component, including blind diagnosis. |
-| True kinematics | `autotrace_ai.ground_truth.reference` | Execution loop, safety oracle. |
+| True state and signals | `autotrace_ai.ground_truth.reference` | Execution loop, safety oracle. |
 | Fault labels | `autotrace_ai.ground_truth.faults` | Fault injection, offline scoring. |
+
+`Intervention` is public: it names components, never a fault, so a blind
+counterfactual may request one. `SignalSample` pairs the true and the perceived
+observation, and the commanded and the applied command, so it is ground truth.
 
 ### Hashing
 
@@ -66,7 +70,8 @@ configuration and is private.
 
 `autotrace_ai.schemas.io` reads and writes every model as UTF-8 JSON
 (`load_json`, `save_json`, `from_json`, `to_json`, `load_scenario`). Example files
-are in `configs/scenarios/`, `configs/controllers/` and `configs/faults/`.
+are in `configs/scenarios/`, `configs/controllers/` and `configs/faults/`. Scenarios
+can also be built in code with `autotrace_ai.scenarios`.
 
 ### Cross-field validation
 
@@ -92,7 +97,9 @@ Beyond the per-field ranges in the tables, these rules are checked:
     and does not overlap another lane change of the same actor;
   - `emergency_braking` has a vehicle ahead in the ego lane braking at 4 m/s² or more;
   - `cut_in` has an actor changing into the ego lane;
-  - `stop_and_go` has a vehicle ahead in the ego lane that slows down and speeds up.
+  - `stop_and_go` has a vehicle ahead in the ego lane that slows down and speeds up;
+  - background actors do not count for the three scenario-type rules above, so removing
+    them (`without_background()`) always leaves a valid scenario.
 - **ControllerParameters**: the AEB deceleration is at least the ACC deceleration
   limit, and the standstill hold deceleration is at most the ACC limit.
 - **VehicleObservation**: lead distance and relative speed are present exactly when a
@@ -103,6 +110,8 @@ Beyond the per-field ranges in the tables, these rules are checked:
 - **FaultConfig**: each fault type takes exactly its own parameter; the bias is not
   zero; nominal operation has no parameters.
 - **ExperimentSpec**: the fault activates before the scenario ends.
+- **Intervention**: each component at most once; stored sorted.
+- **SignalTrace**: step indices are consecutive from 0 and times increase strictly.
 - **WorldState**: the ego state is named `ego` and actor identifiers are unique.
 - **SafetyMetricResult**: a violation time is present exactly when the requirement is
   not satisfied; value and unit are given together.
@@ -153,6 +162,7 @@ A scripted traffic vehicle.
 |---|---|---|---|---|---|
 | `actor_id` | string | - | matches `^[a-z][a-z0-9_]{0,31}$` | required | Unique identifier. 'ego' is reserved. |
 | `vehicle` | VehicleConfig | - | - | required | The actor's vehicle. |
+| `background` | bool | - | - | `false` | Optional background traffic. The scenario-type rule ignores it, and scenario minimization may remove it together with its events. |
 
 ### ScenarioEvent
 
@@ -348,6 +358,14 @@ Compact description of a failed run, safe to give to a blind diagnosis.
 | `ego_speed_at_violation_mps` | float | m/s | ≥ 0, ≤ 100 | required | Measured ego speed at the earliest violation. |
 | `peak_deceleration_mps2` | float | m/s² | ≥ 0, ≤ 15 | required | Largest measured ego deceleration in the run, as a magnitude. |
 
+### Intervention
+
+Components that behave nominally in a run, whatever the hidden configuration says.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `restore_nominal` | list of Component | - | length ≤ 3 | `[]` | Components forced to nominal behaviour for the whole run. Stored sorted; each at most once. |
+
 ## Private ground-truth schemas
 
 Never readable by blind diagnosis. See the visibility table above.
@@ -382,7 +400,8 @@ The hidden label of a run, used only to score a finished diagnosis.
 | `run_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Run the label belongs to. |
 | `scenario_hash` | string | - | matches `^[0-9a-f]{64}$` | required | Hash of the scenario that was run. |
 | `experiment_hash` | string | - | matches `^[0-9a-f]{64}$` | required | Hash of scenario plus fault. |
-| `fault` | FaultConfig | - | - | required | The fault that was injected. |
+| `fault` | FaultConfig | - | - | required | The fault that was configured. |
+| `intervention` | Intervention | - | - | `{"restore_nominal": []}` | Components forced to nominal behaviour in this run. A configured fault on a restored component was not active. |
 
 ### ActorState
 
@@ -419,6 +438,29 @@ True kinematics of a whole run, aligned step by step with the telemetry.
 | `schema_version` | 1 | - | - | `1` | Schema version. |
 | `run_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Run the trace belongs to. |
 | `samples` | list of WorldState | - | length ≥ 1 | required | One world state per control step, in time order. |
+
+### SignalSample
+
+The controller's signals at one control step, before and after the fault layer.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `step_index` | int | - | ≥ 0 | required | Control step number, starting at 0. |
+| `time_s` | float | s | ≥ 0, ≤ 300 | required | Simulation time. |
+| `true_observation` | VehicleObservation | - | - | required | Observation of a fault-free sensor, from the true state. |
+| `perceived_observation` | VehicleObservation | - | - | required | Observation given to the controller, after any observation fault. |
+| `commanded_action` | ControllerAction | - | - | required | Command issued by the controller. |
+| `applied_action` | ControllerAction | - | - | required | Command sent to the simulator, after any actuation fault. Recorded also for the final step, where it was computed but not applied. |
+
+### SignalTrace
+
+True and perceived controller signals of a whole run, aligned with the telemetry.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `run_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Run the trace belongs to. |
+| `samples` | list of SignalSample | - | length ≥ 1 | required | One sample per control step, in time order. |
 
 ### SafetyMetricResult
 
@@ -476,3 +518,9 @@ Values: `collision`, `distance_violation`, `time_to_collision_violation`, `time_
 Nominal operation and the synthetic fault mechanisms that can be injected.
 
 Values: `nominal`, `braking_response_delay`, `distance_observation_bias`, `relative_velocity_observation_delay`
+
+### Component
+
+Signal paths of the vehicle under test that an intervention can restore.
+
+Values: `brake_actuation`, `distance_sensing`, `relative_speed_sensing`

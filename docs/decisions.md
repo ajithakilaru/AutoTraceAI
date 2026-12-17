@@ -360,3 +360,118 @@ matplotlib, already installed through HighwayEnv, becomes an explicit dependency
 Consequences: Plots are reproducible from the command line. They are written under
 `data/`, which is git-ignored, except the three nominal plots committed in
 `docs/images/controllers/` for the documentation.
+
+## ADR-022: Scenarios and fault injection brought forward to Phase 5
+
+Date: 2026-12-17. Status: Accepted. Changes the order of the roadmap; phase count stays 15.
+
+Context: The next requested phase is configurable scenarios and synthetic fault
+injection, before telemetry storage and safety metrics. Injection needs only the run
+loop and the controller, both of which exist.
+
+Decision: Phase 5 becomes "Scenarios and fault injection". Telemetry storage moves from
+5 to 6. Safety metrics move from 6 to 7 and take over the fault campaign runner from the
+old Phase 7, because a campaign is useful only once runs are stored and judged.
+Phases 8 to 15 keep their numbers. ADRs written earlier keep the numbers that were valid
+when they were written.
+
+Consequences: Requirements FR-03 and FR-04 are Phase 6, FR-05 is Phase 7, FR-06 is
+Phase 5 (campaigns Phase 7), and the new FR-17 is Phase 5. Fault runs are kept in memory
+until Phase 6, and no safety verdict exists until Phase 7, so this phase reports
+observations only.
+
+## ADR-023: Semantics of the synthetic fault mechanisms
+
+Date: 2026-12-17. Status: Accepted.
+
+Context: "Braking response delay" and "observation delay" admit several definitions. A
+delay that starts mid-run can deliver old values again, and a delay line must say what
+it outputs before it has history and after a reset. The choices change results, so they
+must be fixed and documented.
+
+Decision:
+
+- **F01 delays only the brake part** of the longitudinal command. The command is split
+  into `max(a, 0)` (immediate) and `min(a, 0)` (delayed), and the two are summed.
+  Throttle release is immediate; a released brake keeps acting for the delay.
+- **F02 adds a constant bias** to the perceived gap, clipped to the schema range. It does
+  not change detection.
+- **F03 delays the relative speed only**, per track. Losing the lead empties the buffer.
+  A lead change without loss continues the track.
+- **Both delays use one `DelayLine`.**
+  - A value arrives at `s + d` if it was pushed at or after activation, else at `s`.
+  - A read returns the newest arrived value.
+  - Before anything has arrived, the oldest value is returned.
+  - At activation the output holds; it never goes back in time.
+  - Delays round up to the control period.
+
+Consequences: The behaviour is fully specified, tested with hand-written inputs, and
+reproduced exactly in closed loop. Alternatives (delaying the whole command, adding a
+perception latency to every field) are not modelled; they would be new mechanisms with
+their own codes.
+
+## ADR-024: Public component interventions, private fault-to-component mapping
+
+Date: 2026-12-17. Status: Accepted.
+
+Context: Phase 9 must test a hypothesis such as "the distance measurement is biased" by
+re-running a scenario with that path made ideal. The counterfactual code is blind and
+must not read the fault configuration.
+
+Decision:
+
+- The public `Intervention` names components (`brake_actuation`, `distance_sensing`,
+  `relative_speed_sensing`) to restore to nominal.
+- The injector, on the execution side, maps each fault type to its component (privately)
+  and turns a configured mechanism off when its component is restored. It does not tell
+  the requester whether anything was configured.
+- The hidden label records the intervention.
+
+Consequences:
+
+- Restoring the faulty component reproduces the nominal run bit for bit.
+- Restoring other components changes nothing.
+- The blind side learns only from the outcome, as a counterfactual should.
+- The component list reveals the hypothesis space of mechanisms, but no run's fault.
+  Diagnosis needs that hypothesis space anyway.
+
+## ADR-025: Background actors and feasibility checks outside the schema
+
+Date: 2026-12-17. Status: Accepted. Changes the scenario hash of every scenario.
+
+Context: Scenario minimization needs to know which actors are optional. Some infeasible
+scenarios pass schema validation, for example scripted actors that drive into each other
+or a lane change while stopped.
+
+Decision:
+
+- **Background flag.** `TrafficActorConfig.background` (default false) marks optional
+  traffic. The scenario-type rules count only the other actors, so `without_background()`
+  always returns a valid scenario.
+- **Feasibility outside the schema.** `scenarios.check_feasibility` predicts the scripted
+  actors with the backend's own integration rule and checks placement, lane-change speed
+  and actor-actor conflicts (1 m margin). It is separate from schema validation, because
+  it costs a simulation-like loop, does not predict the ego, and would make every
+  schema load slower.
+- **Who enforces it.** Builders, experiment runs, pairs and `compare` enforce it;
+  `simulate` does not.
+
+Consequences: The new field is part of the canonical JSON, so the three golden scenario
+hashes changed (to `ca79edaf…`, `3f02876a…`, `2ad1649d…`). No simulated trace changed;
+the golden trace digests are identical.
+
+## ADR-026: Signal trace kept apart from the true-state trace
+
+Date: 2026-12-17. Status: Accepted.
+
+Context: The phase asks to record ground-truth and controller-observed signals. The
+public telemetry already holds what the controller saw and commanded. The true
+observation and the applied command reveal a fault directly and must stay private.
+
+Decision: A private `SignalTrace` (one `SignalSample` per control step, with the true
+and perceived observation and the commanded and applied action) is returned in
+`RunOutcome.signals`, next to the `GroundTruthTrace`, not inside it.
+
+Consequences: The trace digest still covers true kinematics only, so the golden runs
+were unchanged by this phase. Storage (Phase 6) will write the signal trace as its own
+private file.

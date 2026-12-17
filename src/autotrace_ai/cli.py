@@ -5,9 +5,15 @@ Commands:
 * ``simulate``: run one scenario headless in HighwayEnv with the simulation-only
   ACC/AEB controller (or an open-loop test controller) and print a summary.
   Optionally write a telemetry plot and an animated GIF of the run.
+* ``compare``: run one scenario twice with the same seed, nominally and with a
+  synthetic fault, and print what each run did. Optionally restore components to
+  nominal in the fault run and write a comparison plot.
+
+``compare`` is an operator tool of the execution layer: it reads a fault configuration
+and prints it. Its output is ground truth and must not be fed to a blind diagnosis.
 
 Exit codes: 0 when the simulation ran (a collision is a valid outcome), 1 when the
-simulator failed, 2 for invalid input.
+simulator failed, 2 for invalid input, including an infeasible scenario.
 """
 
 import argparse
@@ -21,8 +27,17 @@ from numpy.typing import NDArray
 from pydantic import ValidationError
 
 from autotrace_ai.control.controller import AccAebController
+from autotrace_ai.faults.experiment import (
+    ObservedBehaviour,
+    PairComparison,
+    compare,
+    run_pair,
+)
+from autotrace_ai.ground_truth.faults import FaultConfig, FaultType
 from autotrace_ai.ground_truth.reference import WorldState
 from autotrace_ai.interfaces.blind import DrivingController
+from autotrace_ai.scenarios.feasibility import ScenarioFeasibilityError
+from autotrace_ai.schemas.intervention import Component, Intervention
 from autotrace_ai.schemas.io import load_json, load_scenario
 from autotrace_ai.schemas.scenario import ControllerParameters, ScenarioConfig
 from autotrace_ai.simulation.controllers import ConstantAccelerationController
@@ -83,6 +98,38 @@ def _build_parser() -> argparse.ArgumentParser:
         type=int,
         default=2,
         help="render every N-th control step into the GIF (default: 2)",
+    )
+
+    compare_parser = commands.add_parser(
+        "compare",
+        help="run a scenario nominally and with a synthetic fault, and compare",
+        description="Run one scenario twice with the same seed and controller: once "
+        "nominally and once with a synthetic fault. Reports observed behaviour only; "
+        "no safety verdicts are computed.",
+    )
+    compare_parser.add_argument("scenario", type=Path, nargs="?", help="scenario JSON file")
+    compare_parser.add_argument(
+        "--scenario",
+        dest="scenario_option",
+        type=Path,
+        metavar="SCENARIO",
+        help="scenario JSON file, as an alternative to the positional argument",
+    )
+    compare_parser.add_argument(
+        "--fault", type=Path, required=True, help="fault JSON file, e.g. configs/faults/*.json"
+    )
+    compare_parser.add_argument(
+        "--restore",
+        action="append",
+        choices=[component.value for component in Component],
+        default=[],
+        metavar="COMPONENT",
+        help="keep this component nominal in the fault run; repeatable. One of: "
+        + ", ".join(component.value for component in Component),
+    )
+    compare_parser.add_argument("--seed", type=int, help="override the scenario seed")
+    compare_parser.add_argument(
+        "--plot", type=Path, help="write a PNG comparing the nominal and the fault run"
     )
     return parser
 
@@ -241,11 +288,152 @@ def _simulate(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _describe_fault(fault: FaultConfig) -> str:
+    if fault.fault_type is FaultType.NOMINAL:
+        return "F00 nominal (no fault)"
+    if fault.bias_m is not None:
+        severity = f"bias {fault.bias_m:+g} m"
+    else:
+        severity = f"delay {fault.delay_s:g} s"
+    return (
+        f"{fault.fault_type.code} {fault.fault_type.value}, {severity}, "
+        f"active from {fault.activation_time_s:g} s"
+    )
+
+
+def _format(value: float | None, unit: str, *, at: float | None = None) -> str:
+    if value is None:
+        return "-"
+    text = f"{value:.2f} {unit}"
+    return text if at is None else f"{text} at {at:.2f} s"
+
+
+def _behaviour_rows(observed: ObservedBehaviour) -> list[str]:
+    ending = (
+        f"collision at {observed.collision_time_s:.2f} s"
+        if observed.collision_time_s is not None
+        else observed.termination
+    )
+    return [
+        ending,
+        _format(observed.min_true_gap_m, "m", at=observed.min_true_gap_time_s),
+        "not activated"
+        if observed.aeb_first_time_s is None
+        else f"from {observed.aeb_first_time_s:.2f} s",
+        _format(observed.final_ego_speed_mps, "m/s"),
+        _format(observed.max_distance_error_m, "m"),
+        _format(observed.max_relative_speed_error_mps, "m/s"),
+        _format(observed.max_actuation_error_mps2, "m/s^2"),
+    ]
+
+
+def _comparison_lines(comparison: PairComparison) -> list[str]:
+    labels = [
+        "termination",
+        "min true gap",
+        "AEB",
+        "final ego speed",
+        "max |gap error|",
+        "max |rel. speed error|",
+        "max |actuation error|",
+    ]
+    nominal = _behaviour_rows(comparison.nominal)
+    faulty = _behaviour_rows(comparison.faulty)
+    width = max(len(text) for text in nominal) + 2
+    lines = [f"{'':24}{'nominal':<{width}}fault"]
+    lines.extend(
+        f"{label:<24}{a:<{width}}{b}" for label, a, b in zip(labels, nominal, faulty, strict=True)
+    )
+    if comparison.identical:
+        lines.append("effect        : none; the two runs are bit-identical")
+    else:
+        lines.append(
+            "first effect  : controller signals differ from "
+            f"{_format(comparison.first_signal_difference_time_s, 's')}, vehicle states from "
+            f"{_format(comparison.first_state_difference_time_s, 's')}"
+        )
+    return lines
+
+
+def _compare(args: argparse.Namespace) -> int:
+    scenario_path = _scenario_path(args)
+    if scenario_path is None:
+        print(
+            "error: give one scenario file, either positionally or with --scenario",
+            file=sys.stderr,
+        )
+        return EXIT_INVALID_INPUT
+    try:
+        scenario = load_scenario(scenario_path)
+        if args.seed is not None:
+            scenario = _with_seed(scenario, args.seed)
+        fault = load_json(args.fault, FaultConfig)
+        intervention = Intervention(restore_nominal=tuple(Component(c) for c in args.restore))
+    except FileNotFoundError as exc:
+        print(f"error: file not found: {exc.filename}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    except ValidationError as exc:
+        print(f"error: invalid input:\n{exc}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+
+    started = time.perf_counter()
+    try:
+        with HighwayEnvBackend() as backend:
+            pair = run_pair(
+                scenario,
+                fault,
+                backend,
+                nominal_run_id="cmp-a",
+                fault_run_id="cmp-b",
+                intervention=intervention,
+            )
+    except ScenarioFeasibilityError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    except SimulationError as exc:
+        cause = f" ({exc.__cause__!r})" if exc.__cause__ else ""
+        print(f"error: simulation failed: {exc}{cause}", file=sys.stderr)
+        return EXIT_SIMULATION_FAILED
+    comparison = compare(pair)
+    restored = ", ".join(c.value for c in intervention.restore_nominal) or "none"
+    lines = [
+        f"scenario      : {scenario.name} ({scenario.scenario_type.value})",
+        f"scenario hash : {scenario.scenario_hash()} (same for both runs)",
+        f"seed          : {scenario.simulation.seed} (same for both runs)",
+        f"fault         : {_describe_fault(fault)}",
+        f"restored      : {restored}",
+        "",
+        *_comparison_lines(comparison),
+        f"trace digest  : nominal {pair.nominal.outcome.trace_digest[:16]}, "
+        f"fault {pair.faulty.outcome.trace_digest[:16]}",
+        "note          : synthetic fault, a research construct; observations only, "
+        "no safety verdicts",
+        f"wall time     : {time.perf_counter() - started:.2f} s",
+    ]
+    print("\n".join(lines))
+    if args.plot is not None:
+        from autotrace_ai.simulation.plots import plot_pair
+
+        plot_pair(
+            scenario,
+            pair.nominal.outcome,
+            pair.faulty.outcome,
+            args.plot,
+            title=f"{scenario.name}: nominal vs. fault",
+            fault_description=_describe_fault(fault)
+            + ("" if restored == "none" else f", restored: {restored}"),
+        )
+        print(f"plot          : {args.plot}")
+    return EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line and return the exit code."""
     args = _build_parser().parse_args(argv)
     if args.command == "simulate":
         return _simulate(args)
+    if args.command == "compare":
+        return _compare(args)
     return EXIT_INVALID_INPUT  # pragma: no cover - argparse rejects unknown commands
 
 

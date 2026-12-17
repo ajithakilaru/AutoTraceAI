@@ -1,9 +1,14 @@
 # Architecture
 
-This document describes the target architecture. On 2026-12-15 the configuration
-module, the domain schemas, the interfaces and the HighwayEnv simulation backend exist
-(see [simulation.md](simulation.md)). The fault, recorder and safety interfaces have no
-implementation yet; [roadmap.md](roadmap.md) fills them in phase by phase. Field-level detail is in the
+This document describes the target architecture. On 2026-12-17 these exist:
+
+- the configuration module, the domain schemas and the interfaces;
+- the HighwayEnv simulation backend (see [simulation.md](simulation.md));
+- the ACC/AEB controller (see [controllers.md](controllers.md));
+- scenario builders, fault injection and paired runs (see [faults.md](faults.md)).
+
+The recorder and safety interfaces have no implementation yet;
+[roadmap.md](roadmap.md) fills them in phase by phase. Field-level detail is in the
 [data dictionary](data_dictionary.md).
 
 ## Principles
@@ -26,9 +31,9 @@ implementation yet; [roadmap.md](roadmap.md) fills them in phase by phase. Field
 
 | Tier | Contents | Package | Readers |
 |---|---|---|---|
-| Public | Scenario, telemetry (ego motion, perceived lead, commands), run metadata, failure signature | `schemas` | Everyone, including blind diagnosis |
-| True kinematics | True state of every vehicle per step; safety metric values | `ground_truth.reference` | Execution loop, safety oracle |
-| Fault labels | Fault type and parameters; experiment hash | `ground_truth.faults` | Fault injection, offline scoring |
+| Public | Scenario, telemetry (ego motion, perceived lead, commands), run metadata, failure signature, component interventions | `schemas` | Everyone, including blind diagnosis |
+| True kinematics | True state of every vehicle per step; true and perceived controller signals; safety metric values | `ground_truth.reference` | Execution loop, safety oracle |
+| Fault labels | Fault type and parameters; experiment hash; intervention applied | `ground_truth.faults` | Execution layer (fault injection), offline scoring |
 
 True kinematics carry no fault label, but they are hidden from the diagnosis all the
 same: comparing the true distance with the perceived distance would reveal an
@@ -47,13 +52,14 @@ from the ego's own measurements.
 | `ground_truth` | Private models: fault configuration, experiment label, true state, safety results. | 2 (done) |
 | `interfaces` | Protocols between components: `blind` and `execution`. | 2 (done) |
 | `data_dictionary` | Generates `docs/data_dictionary.md` from the models. | 2 (done) |
-| `simulation` | HighwayEnv backend adapter, ideal observation processor, open-loop test controller, run loop, telemetry plots. | 3 (done) |
+| `simulation` | HighwayEnv backend adapter, ideal observation processor, open-loop test controller, run loop with fault layer, telemetry plots. | 3, 5 (done) |
 | `control` | Simulation-only ACC/AEB controller: control laws, states, arbitration, limits. Blind. | 4 (done) |
-| `cli` | `autotrace-ai simulate`, with `--plot` and `--controller-parameters`. | 3, 4 (done) |
-| `telemetry` | Recorder implementations. | 5 |
-| `storage` | Parquet writing and reading; DuckDB queries over runs. | 5 |
-| `safety` | Safety oracle and failure signatures. | 6 |
-| `faults` | Fault injector implementations and campaigns. | 7 |
+| `scenarios` | Scenario builders, background traffic, feasibility checks. Public, blind. | 5 (done) |
+| `faults` | Synthetic fault mechanisms, delay buffers, the fault injector, single and paired experiment runs. Execution layer. | 5 (done); campaigns 7 |
+| `cli` | `autotrace-ai simulate` and `compare`. | 3, 4, 5 (done) |
+| `telemetry` | Recorder implementations. | 6 |
+| `storage` | Parquet writing and reading; DuckDB queries over runs. | 6 |
+| `safety` | Safety oracle and failure signatures. | 7 |
 | `diagnosis` | Features and ML models over public data; ranked hypotheses. | 8 |
 | `counterfactual` | Single-factor counterfactuals; deterministic verdict rule. | 9 |
 | `minimization` | Reduce a failing scenario to a minimal reproducer. | 10 |
@@ -70,7 +76,7 @@ no base class.
 |---|---|---|---|
 | `SimulationBackend` | `interfaces.execution` | `ScenarioConfig`, then `ControllerAction` per step | `WorldState` |
 | `ObservationProcessor` | `interfaces.execution` | `WorldState` | fault-free `VehicleObservation` |
-| `FaultInjector` | `interfaces.execution` | `FaultConfig`; observation or action | perturbed observation or action |
+| `FaultInjector` | `interfaces.execution` | `FaultConfig` and optional `Intervention`; observation or action | perturbed observation or action |
 | `DrivingController` | `interfaces.blind` | `VehicleObservation` | `ControllerAction`; `status()` gives the `ControllerStatus` behind it |
 | `TelemetryRecorder` | `interfaces.execution` | `TelemetrySample` and `WorldState` per step | `SimulationResult` and `GroundTruthTrace` |
 | `SafetyMetricEvaluator` | `interfaces.execution` | result, trace, `SafetyRequirement` list | `SafetyMetricResult` per requirement |
@@ -139,9 +145,13 @@ flowchart TB
     lab --> scoring
 ```
 
-Counterfactual and minimization request new runs through the same execution loop. How a
-counterfactual intervenes on a suspected mechanism without reading the fault
-configuration is a design task of Phase 9.
+Counterfactual and minimization request new runs through the same execution loop. A
+counterfactual intervenes on a suspected mechanism through a public `Intervention`,
+which names components (brake actuation, distance sensing, relative speed sensing),
+never faults. The execution layer turns a configured fault on a restored component off
+without saying whether there was one. The run's outcome is the only evidence the
+requester gets (see [faults.md](faults.md#component-interventions)). How the blind side
+submits such a request and receives the public result is a design task of Phase 9.
 
 ## One control step
 
@@ -169,13 +179,14 @@ oracle turns them into `SafetyMetricResult` values and, for a failed run, a `Fai
 
 ## Data stores
 
-Planned layout under `data/` (git-ignored), from Phase 5:
+Planned layout under `data/` (git-ignored), from Phase 6:
 
 ```
 data/runs/<run_id>/
     result.parquet         public: SimulationResult
     signature.json         public: FailureSignature, if the run failed
     reference.parquet      private: GroundTruthTrace and SafetyMetricResult
+    signals.parquet        private: SignalTrace (true and perceived signals)
     label.json             private: ExperimentGroundTruth
 ```
 
@@ -184,14 +195,22 @@ data/runs/<run_id>/
 - `config` and `hashing` depend on no other subpackage.
 - `schemas` depends only on `hashing`.
 - `ground_truth` depends on `schemas` and `hashing`. The reverse is forbidden.
-- `schemas`, `interfaces.blind`, `simulation.controllers`, `control`, `diagnosis`,
-  `counterfactual`, `minimization`, `regression`, `agents` and `dashboard` must not
-  import `ground_truth` or `faults`.
+- `schemas`, `scenarios`, `interfaces.blind`, `simulation.controllers`, `control`,
+  `diagnosis`, `counterfactual`, `minimization`, `regression`, `agents` and `dashboard`
+  must not import `ground_truth` or `faults`.
+- Fault labels (`ground_truth.faults`, `faults`, or the `ground_truth` package root,
+  which re-exports them) are imported only by `ground_truth`, `faults`,
+  `interfaces.execution`, `cli` and `data_dictionary`. The future benchmark evaluator
+  will be added to this list.
 - `agents` calls other subpackages through typed tool functions only.
 
-`tests/test_boundary.py` enforces the fourth rule in two ways: it parses the imports of
-every file in those packages, and it checks in a fresh interpreter that importing the
-public packages does not load `ground_truth`.
+`tests/test_boundary.py` enforces the fourth and fifth rules in three ways:
+
+- it parses the imports of every file in the blind packages;
+- it checks in a fresh interpreter that importing the public packages loads neither
+  `ground_truth` nor `faults`;
+- it lists every module that imports fault labels and compares the list with the
+  allowlist.
 
 ## Adding CARLA
 

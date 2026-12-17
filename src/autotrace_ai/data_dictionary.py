@@ -26,9 +26,12 @@ from autotrace_ai.ground_truth import (
     FaultType,
     GroundTruthTrace,
     SafetyMetricResult,
+    SignalSample,
+    SignalTrace,
     WorldState,
 )
 from autotrace_ai.schemas import (
+    Component,
     ControllerAction,
     ControllerConfig,
     ControllerParameters,
@@ -38,6 +41,7 @@ from autotrace_ai.schemas import (
     ExperimentMetadata,
     FailureMode,
     FailureSignature,
+    Intervention,
     LaneChangeEvent,
     SafetyMetric,
     SafetyRequirement,
@@ -77,6 +81,7 @@ PUBLIC_MODELS: Final[tuple[type[BaseModel], ...]] = (
     ExperimentMetadata,
     SimulationResult,
     FailureSignature,
+    Intervention,
 )
 
 PRIVATE_MODELS: Final[tuple[type[BaseModel], ...]] = (
@@ -86,6 +91,8 @@ PRIVATE_MODELS: Final[tuple[type[BaseModel], ...]] = (
     ActorState,
     WorldState,
     GroundTruthTrace,
+    SignalSample,
+    SignalTrace,
     SafetyMetricResult,
 )
 
@@ -97,6 +104,7 @@ ENUMS: Final[tuple[type[Enum], ...]] = (
     ControllerState,
     FailureMode,
     FaultType,
+    Component,
 )
 
 _SCALAR_NAMES: Final[dict[type, str]] = {
@@ -161,8 +169,12 @@ the metric: `threshold` and `value`, whose unit is given by the neighbouring `un
 | Tier | Package | Who may read it |
 |---|---|---|
 | Public | `autotrace_ai.schemas` | Every component, including blind diagnosis. |
-| True kinematics | `autotrace_ai.ground_truth.reference` | Execution loop, safety oracle. |
+| True state and signals | `autotrace_ai.ground_truth.reference` | Execution loop, safety oracle. |
 | Fault labels | `autotrace_ai.ground_truth.faults` | Fault injection, offline scoring. |
+
+`Intervention` is public: it names components, never a fault, so a blind
+counterfactual may request one. `SignalSample` pairs the true and the perceived
+observation, and the commanded and the applied command, so it is ground truth.
 
 ### Hashing
 
@@ -176,7 +188,8 @@ configuration and is private.
 
 `autotrace_ai.schemas.io` reads and writes every model as UTF-8 JSON
 (`load_json`, `save_json`, `from_json`, `to_json`, `load_scenario`). Example files
-are in `configs/scenarios/`, `configs/controllers/` and `configs/faults/`.
+are in `configs/scenarios/`, `configs/controllers/` and `configs/faults/`. Scenarios
+can also be built in code with `autotrace_ai.scenarios`.
 
 ### Cross-field validation
 
@@ -202,7 +215,9 @@ Beyond the per-field ranges in the tables, these rules are checked:
     and does not overlap another lane change of the same actor;
   - `emergency_braking` has a vehicle ahead in the ego lane braking at 4 m/s² or more;
   - `cut_in` has an actor changing into the ego lane;
-  - `stop_and_go` has a vehicle ahead in the ego lane that slows down and speeds up.
+  - `stop_and_go` has a vehicle ahead in the ego lane that slows down and speeds up;
+  - background actors do not count for the three scenario-type rules above, so removing
+    them (`without_background()`) always leaves a valid scenario.
 - **ControllerParameters**: the AEB deceleration is at least the ACC deceleration
   limit, and the standstill hold deceleration is at most the ACC limit.
 - **VehicleObservation**: lead distance and relative speed are present exactly when a
@@ -213,6 +228,8 @@ Beyond the per-field ranges in the tables, these rules are checked:
 - **FaultConfig**: each fault type takes exactly its own parameter; the bias is not
   zero; nominal operation has no parameters.
 - **ExperimentSpec**: the fault activates before the scenario ends.
+- **Intervention**: each component at most once; stored sorted.
+- **SignalTrace**: step indices are consecutive from 0 and times increase strictly.
 - **WorldState**: the ego state is named `ego` and actor identifiers are unique.
 - **SafetyMetricResult**: a violation time is present exactly when the requirement is
   not satisfied; value and unit are given together.

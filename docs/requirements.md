@@ -42,7 +42,7 @@ The system shall provide controllers that drive the ego vehicle in simulation.
 - AC2: Controller parameters are set in configuration, in SI units.
 - AC3: Controller modules and documentation state that they are simulation-only.
 
-### FR-03 Telemetry recording (Phase 5)
+### FR-03 Telemetry recording (Phase 6)
 
 The system shall record time-stamped telemetry for every run.
 
@@ -51,14 +51,14 @@ The system shall record time-stamped telemetry for every run.
 - AC3: Every run has a manifest holding the seed, configuration hash, dependency
   versions and schema version.
 
-### FR-04 Telemetry storage and query (Phase 5)
+### FR-04 Telemetry storage and query (Phase 6)
 
 The system shall store telemetry as Parquet and query it with DuckDB.
 
 - AC1: A recorded run read back from Parquet equals what was written.
 - AC2: A query across several runs returns results without loading all runs into memory.
 
-### FR-05 Deterministic safety metrics (Phase 6)
+### FR-05 Deterministic safety metrics (Phase 7)
 
 The system shall compute safety metrics and detect failures deterministically.
 
@@ -69,15 +69,31 @@ The system shall compute safety metrics and detect failures deterministically.
 - AC4: A failed run yields a public failure signature that contains no true distance or
   true relative speed.
 
-### FR-06 Fault injection (Phase 7)
+### FR-06 Fault injection (Phase 5; campaigns in Phase 7)
 
-The system shall inject configurable faults into simulation runs.
+The system shall inject configurable synthetic faults into simulation runs.
 
-- AC1: Braking response delay, distance observation bias and relative velocity
-  observation delay are supported, each with a configurable magnitude and activation time.
-- AC2: A fault's label and parameters are written to the ground-truth store only.
+- AC1: Nominal operation (F00), braking response delay (F01), distance observation bias
+  (F02) and relative velocity observation delay (F03) are supported, each with a
+  configurable severity and activation time.
+- AC2: A fault's label and parameters are visible only to the simulation execution
+  layer and the evaluator; an automated check lists the modules that may import them,
+  and the public telemetry contains no fault information.
 - AC3: A run with no fault configured is identical to a run made without the fault
   injection layer.
+- AC4: Delay mechanisms use time-indexed buffers whose initialisation and reset are
+  documented and tested.
+- AC5: A component-level intervention restores nominal behaviour of a named component
+  without revealing the fault configuration; restoring the faulty component reproduces
+  the nominal run exactly.
+- AC6: Each run records the true and the perceived observation and the commanded and
+  the applied command, in ground truth.
+- AC7: Paired nominal and faulty runs use the identical scenario and seed. A faulty run
+  is never marked as failed because of its fault.
+- AC8: Faults are documented as synthetic research constructs, with the observed
+  behaviour of every sample configuration and every fault that did not behave as
+  expected.
+- AC9 (Phase 7): a campaign runner sweeps scenarios, seeds and faults into a stored dataset.
 
 ### FR-07 Blind ML failure-pattern identification (Phase 8)
 
@@ -203,6 +219,22 @@ autonomous emergency braking supervisor as the system under test.
   an automated check enforces this.
 - AC7: A nominal configuration named `v1_clean` exists and its results are documented
   with the command that produced them.
+
+### FR-17 Scenario builders and background traffic (Phase 5)
+
+The system shall build the three scenario types from test parameters and support
+optional background traffic.
+
+- AC1: Builders exist for emergency braking, cut-in and stop-and-go. With default
+  arguments they reproduce the example scenario files exactly.
+- AC2: Actor behaviour is scheduled explicitly as events; actors do not react to the ego.
+- AC3: Actors can be marked as background. Removing them and their events always leaves
+  a valid scenario of the same type.
+- AC4: A feasibility check rejects vehicles that start off the road, actors behind the
+  ego in its lane, lane changes of near-stationary actors and predicted conflicts
+  between scripted actors. Each rule has a negative test.
+- AC5: Generated background traffic is deterministic for a given seed and uses no
+  global random state.
 
 ## Non-functional requirements
 

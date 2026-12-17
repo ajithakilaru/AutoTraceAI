@@ -28,7 +28,7 @@ from autotrace_ai.schemas import (
     load_json,
     load_scenario,
 )
-from tests.conftest import FAULT_DIR, FAULT_NAMES, SCENARIO_DIR, JsonDict
+from tests.conftest import FAULT_DIR, FAULT_NAMES, FAULT_VARIANT_NAMES, SCENARIO_DIR, JsonDict
 
 HASH_A = "a" * 64
 HASH_B = "b" * 64
@@ -233,6 +233,18 @@ def test_invalid_failure_signature_is_rejected(overrides: JsonDict) -> None:
 def test_example_fault_is_valid(name: str) -> None:
     fault = load_json(FAULT_DIR / f"{name}.json", FaultConfig)
     assert fault.fault_type is FaultType(name)
+
+
+def test_every_fault_file_is_listed() -> None:
+    files = sorted(path.stem for path in FAULT_DIR.glob("*.json"))
+    assert files == sorted(FAULT_NAMES + FAULT_VARIANT_NAMES)
+
+
+@pytest.mark.parametrize("name", FAULT_VARIANT_NAMES)
+def test_sample_fault_variant_is_valid_and_named_after_its_type(name: str) -> None:
+    fault = load_json(FAULT_DIR / f"{name}.json", FaultConfig)
+    assert name.startswith(fault.fault_type.value)
+    assert fault.fault_type is not FaultType.NOMINAL
 
 
 def test_negative_distance_bias_is_valid() -> None:

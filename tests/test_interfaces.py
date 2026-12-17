@@ -21,6 +21,7 @@ from autotrace_ai.schemas import (
     ControllerConfig,
     ControllerStatus,
     ExperimentMetadata,
+    Intervention,
     SafetyRequirement,
     ScenarioConfig,
     SimulationResult,
@@ -66,7 +67,12 @@ class StubObservationProcessor:
 
 
 class StubFaultInjector:
-    def reset(self, fault: FaultConfig, scenario: ScenarioConfig) -> None:
+    def reset(
+        self,
+        fault: FaultConfig,
+        scenario: ScenarioConfig,
+        intervention: Intervention | None = None,
+    ) -> None:
         return None
 
     def apply_to_observation(

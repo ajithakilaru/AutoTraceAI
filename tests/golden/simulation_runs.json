@@ -9,7 +9,7 @@
   "runs": [
     {
       "case": "emergency_braking/acc_aeb",
-      "scenario_hash": "48d0cb9c4ce096a498e59720e07c19a3431d29e5d4d3b27503b9db887839f9f6",
+      "scenario_hash": "ca79edaf5c32ff49cc4209ab51fa6923e74ed505de0365553a098f872838bffc",
       "seed": 42,
       "termination": "completed",
       "collision_time_s": null,
@@ -223,7 +223,7 @@
     },
     {
       "case": "emergency_braking/constant",
-      "scenario_hash": "48d0cb9c4ce096a498e59720e07c19a3431d29e5d4d3b27503b9db887839f9f6",
+      "scenario_hash": "ca79edaf5c32ff49cc4209ab51fa6923e74ed505de0365553a098f872838bffc",
       "seed": 42,
       "termination": "collision",
       "collision_time_s": 8.75,
@@ -325,7 +325,7 @@
     },
     {
       "case": "cut_in/acc_aeb",
-      "scenario_hash": "ceaf8189a0393999460e4514f2072da90f835f49be5ce3280fd26c4bbda348a5",
+      "scenario_hash": "3f02876a935965d9ef3ead441d0fb3710e3bbd7a025229311cb983f07a2b361d",
       "seed": 42,
       "termination": "completed",
       "collision_time_s": null,
@@ -539,7 +539,7 @@
     },
     {
       "case": "cut_in/constant",
-      "scenario_hash": "ceaf8189a0393999460e4514f2072da90f835f49be5ce3280fd26c4bbda348a5",
+      "scenario_hash": "3f02876a935965d9ef3ead441d0fb3710e3bbd7a025229311cb983f07a2b361d",
       "seed": 42,
       "termination": "collision",
       "collision_time_s": 10.9,
@@ -662,7 +662,7 @@
     },
     {
       "case": "stop_and_go/acc_aeb",
-      "scenario_hash": "552baf8210fa296d4b54f12c662b7eac79aa60eb8d4a3e000a549dde7ed35dfd",
+      "scenario_hash": "2ad1649d2a6b971cf16e2fd8a32fa5cbec7f1baee28e0dcb4556f98c07710d01",
       "seed": 42,
       "termination": "completed",
       "collision_time_s": null,
@@ -1026,7 +1026,7 @@
     },
     {
       "case": "stop_and_go/constant",
-      "scenario_hash": "552baf8210fa296d4b54f12c662b7eac79aa60eb8d4a3e000a549dde7ed35dfd",
+      "scenario_hash": "2ad1649d2a6b971cf16e2fd8a32fa5cbec7f1baee28e0dcb4556f98c07710d01",
       "seed": 42,
       "termination": "collision",
       "collision_time_s": 7.050000000000001,

@@ -31,9 +31,9 @@ from tests.test_run_schemas import make_metadata, make_sample, make_world
 # Golden values. They change only when the schema or an example file changes; update
 # them deliberately, because every stored run hash changes at the same moment.
 GOLDEN_SCENARIO_HASHES = {
-    "emergency_braking": "48d0cb9c4ce096a498e59720e07c19a3431d29e5d4d3b27503b9db887839f9f6",
-    "cut_in": "ceaf8189a0393999460e4514f2072da90f835f49be5ce3280fd26c4bbda348a5",
-    "stop_and_go": "552baf8210fa296d4b54f12c662b7eac79aa60eb8d4a3e000a549dde7ed35dfd",
+    "emergency_braking": "ca79edaf5c32ff49cc4209ab51fa6923e74ed505de0365553a098f872838bffc",
+    "cut_in": "3f02876a935965d9ef3ead441d0fb3710e3bbd7a025229311cb983f07a2b361d",
+    "stop_and_go": "2ad1649d2a6b971cf16e2fd8a32fa5cbec7f1baee28e0dcb4556f98c07710d01",
 }
 
 
@@ -99,6 +99,12 @@ def test_hash_treats_negative_zero_as_zero() -> None:
 def test_hash_changes_with_any_behavioural_field(path: tuple[str | int, ...], value: float) -> None:
     data = scenario_dict("emergency_braking")
     assert _hash(set_path(data, path, value)) != _hash(data)
+
+
+def test_hash_changes_with_the_background_flag() -> None:
+    data = scenario_dict("cut_in_traffic")
+    assert data["actors"][0]["background"] is True
+    assert _hash(set_path(data, ("actors", 0, "background"), False)) != _hash(data)
 
 
 def test_hash_is_stable_across_repeated_shuffles() -> None:

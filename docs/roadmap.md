@@ -10,15 +10,19 @@ up by two. See ADR-009 in [decisions.md](decisions.md) for the mapping.
 On 2026-12-17 a new Phase 4, ACC and AEB controllers, was inserted and the later phases
 moved up by one: old 4 to 14 are now 5 to 15 (ADR-018).
 
+Later on 2026-12-17 scenarios and fault injection were brought forward to Phase 5.
+Telemetry storage moved to Phase 6. Safety metrics moved to Phase 7, which also takes
+the fault campaign runner. Phases 8 to 15 keep their numbers (ADR-022).
+
 | Phase | Title | Status |
 |---|---|---|
 | 1 | Foundation | Complete (2026-12-15) |
 | 2 | Domain schemas and interfaces | Complete (2026-12-15) |
 | 3 | HighwayEnv simulation backend | Complete (2026-12-15) |
 | 4 | ACC and AEB controllers | Complete (2026-12-17) |
-| 5 | Telemetry storage | Not started |
-| 6 | Deterministic safety metrics | Not started |
-| 7 | Fault injection and campaigns | Not started |
+| 5 | Scenarios and fault injection | Complete (2026-12-17) |
+| 6 | Telemetry storage | Not started |
+| 7 | Deterministic safety metrics and fault campaigns | Not started |
 | 8 | Blind ML diagnosis | Not started |
 | 9 | Counterfactual validation | Not started |
 | 10 | Scenario minimization | Not started |
@@ -97,9 +101,10 @@ Requirements: FR-01, FR-02, FR-15. New dependencies: `highway-env` 1.12.2, `gymn
 Exit criteria: the same scenario and seed give identical results in a test; all three
 example scenarios run headless. Met: 319 tests pass.
 
-Moved to Phase 5: the `TelemetryRecorder` implementation and run metadata
-(`ExperimentMetadata` with dependency versions); results are kept in memory for now.
-Moved to Phase 7: inserting the `FaultInjector` into the loop; every run is nominal.
+Moved to the telemetry storage phase (now Phase 6): the `TelemetryRecorder`
+implementation and run metadata (`ExperimentMetadata` with dependency versions);
+results are kept in memory for now. Moved to the fault injection phase (done in
+Phase 5): inserting the `FaultInjector` into the loop; every run was nominal.
 
 Follow-up, resolving the open items of this phase:
 
@@ -144,37 +149,85 @@ exercised; telemetry plots come from actual runs. Met: 449 tests pass.
 
 Not done in this phase, by instruction: no faults.
 
-## Phase 5: Telemetry storage
+## Phase 5: Scenarios and fault injection (complete)
+
+Requirements: FR-01, FR-06, FR-17. No new dependencies. Details: [faults.md](faults.md)
+and [simulation.md](simulation.md#scenario-builders-and-feasibility).
+
+- **Scenario builders.** The new public package `autotrace_ai.scenarios` has builders
+  for emergency braking, cut-in and stop-and-go. With default arguments they reproduce
+  the example files exactly.
+- **Background traffic.** Actors can be marked `background`. Background actors have
+  explicitly scheduled events, the scenario-type rules ignore them, and
+  `without_background()` removes them. `background_traffic()` uses a seeded generator.
+- **Feasibility checks** beyond the schema: road-start placement, no actor behind the
+  ego in its lane, no lane change below 0.5 m/s, and no predicted conflicts between
+  scripted actors.
+- **Synthetic faults** F00 to F03 in `autotrace_ai.faults`, as research constructs:
+  - F01 braking response delay (brake part only);
+  - F02 distance observation bias;
+  - F03 relative velocity observation delay.
+
+  The delays use a time-indexed delay line with documented arrival, activation,
+  initialisation and reset rules. Severity and activation time are configurable.
+- **Injection in the loop.** `SyntheticFaultInjector` sits between sensor and controller
+  and between controller and backend.
+- **Component interventions.** The public `Intervention` restores components to nominal
+  without revealing the fault configuration, for counterfactuals in Phase 9.
+- **Recorded signals.** A private `SignalTrace` per run holds the true and perceived
+  observation and the commanded and applied action.
+- **Paired runs.** `run_pair` runs one unchanged scenario with the same seed, nominally
+  and with a fault. `compare` reports observed behaviour without safety verdicts.
+- **CLI and examples.** `autotrace-ai compare`, with `--restore` and `--plot`; the
+  examples `paired_fault_run.py` and `fault_severity_sweep.py`.
+- **Sample configurations.** Fault files at several severities and a late onset; two
+  scenarios with background traffic; one scenario that fails without a fault.
+- **Boundary.** `scenarios` is on the blind list, and an allowlist names the only
+  modules that may import fault labels.
+- **Hashes.** The new `background` field changed the three golden scenario hashes, on
+  purpose. All golden trace digests are unchanged.
+
+Exit criteria:
+
+- a nominal run through the injection layer is bit-identical to the golden runs;
+- each fault changes the controller's signals exactly as documented;
+- restoring the faulty component reproduces the nominal run;
+- fault information is absent from the public telemetry;
+- every sample configuration's observed outcome is checked.
+
+Met: 614 tests pass locally on Windows; CI not yet run for this phase.
+
+Not done in this phase, by instruction or by design:
+
+- no safety verdicts; the comparison reports observations;
+- no storage, so results stay in memory;
+- no campaigns over many seeds.
+
+## Phase 6: Telemetry storage
 
 Requirements: FR-03, FR-04. New dependencies: `pandas`, `pyarrow`, `duckdb`.
 
 - In-memory `TelemetryRecorder` and `ExperimentMetadata` with dependency versions
   (moved from Phase 3).
-- Parquet writer and reader for the public result, the true-kinematics trace and the
-  fault label, each in its own file.
+- Parquet writer and reader for the public result, the true-kinematics trace, the signal
+  trace and the fault label, each in its own file.
 - DuckDB queries across runs.
 
-Exit criteria: a round-trip test passes; the three kinds of data are in separate files.
+Exit criteria: a round-trip test passes; public, true-state and label data are in
+separate files.
 
-## Phase 6: Deterministic safety metrics
+## Phase 7: Deterministic safety metrics and fault campaigns
 
-Requirements: FR-05. New dependencies: `scipy` if needed.
+Requirements: FR-05, FR-06 (campaigns). New dependencies: `scipy` if needed.
 
 - `SafetyMetricEvaluator` for collision, minimum distance, time-to-collision and time headway.
 - Construction of the public `FailureSignature` from the results.
+- Campaign runner that sweeps scenarios, seeds and faults to build a stored dataset,
+  with opaque run identifiers.
 
-Exit criteria: every metric has unit tests with hand-calculated expected values.
-
-## Phase 7: Fault injection and campaigns
-
-Requirements: FR-06.
-
-- `FaultInjector` implementations for the three fault mechanisms, inserted into
-  `run_scenario` between sensor and controller and between controller and backend.
-- Campaign runner that sweeps scenarios, seeds and faults to build a dataset.
-
-Exit criteria: a nominal run is unchanged by the injection layer; each fault changes
-the run in the documented way; fault labels appear only in the ground-truth store.
+Exit criteria: every metric has unit tests with hand-calculated expected values; a
+campaign produces a reproducible dataset in which fault labels appear only in the
+ground-truth store.
 
 ## Phase 8: Blind ML diagnosis
 
@@ -217,7 +270,7 @@ Exit criteria: a generated test runs under `uv run pytest` and detects the failu
 
 Requirements: FR-11, FR-13. New dependencies: `langgraph`.
 
-- LangGraph workflow over typed tools for the steps of phases 6 to 11.
+- LangGraph workflow over typed tools for the steps of phases 5 to 11.
 - Deterministic policy so the workflow runs without an LLM.
 - Diagnosis report.
 
