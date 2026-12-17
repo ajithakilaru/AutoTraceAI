@@ -253,8 +253,8 @@ Exit criteria:
 - missing values, short traces, zero time steps and invalid results never pass;
 - measured results exist for nominal and failed runs.
 
-Met: 791 tests pass locally on Windows. Golden scenario hashes and golden run digests are
-unchanged.
+Met: 791 tests pass locally on Windows and in CI on Ubuntu and Windows. Golden scenario
+hashes and golden run digests are unchanged.
 
 Not done in this phase, by design: no files are written (storage is Phase 7); the
 `TelemetryRecorder` protocol still has no implementation, because the table is built
