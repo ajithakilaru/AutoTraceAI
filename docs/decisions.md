@@ -661,3 +661,126 @@ Consequences:
 - The blind side sees what happened and when, but not how close it was.
 - As before, violation times derive from true kinematics; this is documented in
   limitations.
+
+## ADR-034: DuckDB catalogs and Parquet files, in a public and a ground-truth half
+
+Date: 2026-12-17. Status: Accepted.
+
+Context: Phase 7 stores scenarios, runs, telemetry, safety metrics, fault labels and
+dataset manifests, and must keep benchmark ground truth apart from public diagnostic
+data. Runs must be queryable across a dataset without loading them all into Python.
+The roadmap planned pandas, pyarrow and DuckDB, and one directory per run.
+
+Decision:
+
+- **Dependencies.** Add `duckdb` and `pyarrow`, not pandas: Arrow builds and reads the
+  files, DuckDB queries them, and nothing yet needs a data frame. pyarrow ships no type
+  information, so mypy ignores its missing imports, as for HighwayEnv.
+- **Two halves.** A store is a directory with `public/` and `ground_truth/`, each with
+  its own DuckDB catalog and its own Parquet files. No file holds both kinds of data, so
+  the public half can be copied or shared alone. This replaces the per-run directory
+  sketched in the architecture document.
+- **Per-run Parquet, catalog rows.** Long per-step data (public telemetry, telemetry
+  table, true-state trace, signal trace) goes to one Parquet file per run and tier;
+  everything else is rows in the catalogs, with the full model as JSON next to the
+  queryable columns. Nested model fields become flat columns joined with `__`.
+- **Small catalog blocks.** Catalogs are attached with a 16 kB block size, which keeps
+  a new catalog at about 0.4 MB instead of several MB.
+- **Boundary.** `storage.public` and its helpers join the blind paths of
+  `tests/test_boundary.py`; `storage.private` and `datasets` join the fault-label
+  readers. A runtime test checks that importing `storage.public` loads no ground truth.
+- **Access.** Blind code reaches the public catalog through `PublicStore` and never
+  opens the ground-truth catalog or files.
+
+Consequences:
+
+- Phase 8 reads its inputs from the public half only. The offline scorer opens the
+  ground-truth half after the diagnosis is made.
+- Each run costs four Parquet files of about 89 kB together.
+- DuckDB's file format may change between major versions; the committed sample must
+  then be regenerated.
+
+## ADR-035: Run keys, opaque run identifiers and re-use instead of re-simulation
+
+Date: 2026-12-17. Status: Accepted.
+
+Context: Interrupted batches must resume, accidental duplicate simulations must be
+avoided, and run identifiers must not reveal the fault.
+
+Decision:
+
+- **Run key.** A private SHA-256 over the scenario hash (which covers seed and
+  controller), the fault configuration, the intervention and the versions that produce
+  the numbers: the package version, the Python minor version, gymnasium, highway-env
+  and numpy. Equal keys mean equal runs.
+- **Run identifier.** `r` and 20 hex digits of a hash over the dataset seed and the run
+  key. Without the seed it cannot be linked to a fault.
+- **Duplicates.** A plan never holds a run key twice. A key already stored is re-used
+  by later datasets with its existing identifier and is not simulated again.
+- **Commit order.** Per run: Parquet files (atomic rename), then public rows, then one
+  ground-truth transaction that also marks the plan entry. Only that transaction makes a
+  run done; a resumed generation re-runs anything earlier and overwrites it.
+- **Shuffled execution.** Runs execute in a seeded random order, so timestamps do not
+  reveal which run of a pair is nominal.
+- **Failures.** A simulator error is recorded as `simulation_failed` with verdict
+  INVALID and the error text, never replaced by data, and is retried only on request.
+- **Size guard.** Plans above 500 runs need explicit consent (`--allow-large`).
+
+Consequences:
+
+- Upgrading a simulation-relevant dependency, or bumping the package version, gives new
+  run keys: nothing is re-used, and the committed sample must be regenerated.
+- Re-using a run across datasets needs the same oracle settings, so a store keeps one
+  oracle setting and one requirement set (ADR-036).
+
+## ADR-036: One oracle setting per store
+
+Date: 2026-12-17. Status: Accepted.
+
+Context: A re-used run carries one stored verdict. If two datasets in a store were
+judged by different oracle settings or requirement sets, a re-used verdict would be
+wrong for one of them.
+
+Decision: The first dataset fixes the store's oracle settings and requirement set in
+`store_info`. Generating with others into the same store is refused
+(`StoreSettingsError`).
+
+Consequences: Comparing oracle settings needs a second store. The runs are simulated
+again there, which is acceptable at about 0.5 s per run.
+
+## ADR-037: Sampled base scenarios, rotated fault types and grouped partitions
+
+Date: 2026-12-17. Status: Accepted.
+
+Context: The dataset needs parameterised scenarios, nominal and faulty pairs, and
+development, validation and held-out evaluation partitions in which no scenario family
+is split.
+
+Decision:
+
+- **Sampling.** Each scenario type has a parameter space with ranges, constraints and a
+  builder (`scenarios.sampling`, public). Latin hypercube sampling is the default; a
+  rejected point is replaced by a constrained random draw. Random sampling is the
+  alternative. All randomness comes from `numpy` generators spawned from the dataset
+  seed, one stream per purpose (sampling, variants, faults, partitions, order).
+- **Base scenarios and variants.** A sampled point is a base scenario with an identifier
+  derived from its values. Variants jitter it by a few percent of each range and get
+  their own seeds.
+- **Faults.** Per variant: one nominal run and `faults_per_variant` faulty runs of
+  distinct types, rotated so each type appears equally often per scenario type.
+  Optional restoration runs restore the faulty component.
+- **Partitions.** Base scenarios, not runs, are assigned: per scenario type, a seeded
+  shuffle and a largest-remainder split, with at least one base scenario for every
+  partition with a non-zero share when there are enough. Every run of a base scenario
+  (variants, seeds, faults, interventions) is in its partition.
+- **Public intervention.** Generated runs publish an empty intervention; the planned
+  intervention stays in the private label, because a restored component names the
+  fault.
+
+Consequences:
+
+- Scenario families do not leak between training and evaluation.
+- The sampling ranges decide the failure rate; some nominal runs fail (documented in
+  limitations).
+- The paired structure itself is visible to blind code (runs sharing a scenario hash);
+  Phase 8 has to account for it.

@@ -26,7 +26,7 @@ campaigns. Phases 8 to 15 keep their numbers (ADR-027).
 | 4 | ACC and AEB controllers | Complete (2026-12-17) |
 | 5 | Scenarios and fault injection | Complete (2026-12-17) |
 | 6 | Telemetry recording and deterministic safety evaluation | Complete (2026-12-17) |
-| 7 | Telemetry storage and fault campaigns | Not started |
+| 7 | Telemetry storage and fault campaigns | Complete (2026-12-17) |
 | 8 | Blind ML diagnosis | Not started |
 | 9 | Counterfactual validation | Not started |
 | 10 | Scenario minimization | Not started |
@@ -260,21 +260,82 @@ Not done in this phase, by design: no files are written (storage is Phase 7); th
 `TelemetryRecorder` protocol still has no implementation, because the table is built
 after the run from the three in-memory records.
 
-## Phase 7: Telemetry storage and fault campaigns
+## Phase 7: Telemetry storage and fault campaigns (complete)
 
-Requirements: FR-04, FR-06 (campaigns). New dependencies: `pandas`, `pyarrow`, `duckdb`.
+Requirements: FR-04, FR-06 AC9. New dependencies: `duckdb` and `pyarrow`. pandas, also
+planned for this phase, was not needed and is not added (ADR-034). Details:
+[datasets.md](datasets.md).
 
-- Parquet writer and reader for the public result, the telemetry table, the true-state
-  trace, the signal trace, the safety evaluation and the fault label, each tier in its
-  own file.
-- Run manifest with seed, hashes, dependency versions and schema version.
-- DuckDB queries across runs.
-- Campaign runner that sweeps scenarios, seeds and faults to build a stored dataset,
-  with opaque run identifiers, each run judged by the Phase 6 oracle.
+- **Experiment store** (`storage`).
+  - The public half: a DuckDB catalog and per-run Parquet telemetry, readable by blind
+    code. The catalog holds scenarios, base scenarios, runs, failure signatures, dataset
+    manifests, partitions, investigations and counterfactual experiments.
+  - The ground-truth half: a DuckDB catalog of fault labels, safety evaluations,
+    requirement results, run records, recipes, plans and pairs, and Parquet files for
+    the telemetry table, the true-state trace and the signal trace.
+  - Every run records its run ID, scenario hash, seed, controller name and hash,
+    simulator name and version, dependency versions and execution status.
+  - Parquet writes are atomic, and per-run catalog commits are ordered so that any
+    interruption can be resumed (ADR-034, ADR-035).
+- **Sampling** (`scenarios.sampling`). Parameter spaces for the three scenario types,
+  with constraints, Latin hypercube or constrained random sampling, and variants
+  jittered around each base scenario (ADR-037).
+- **Datasets** (`datasets`).
+  - Recipes with a configurable sample count and seed.
+  - Nominal and faulty runs paired by scenario and seed, with optional restoration
+    runs.
+  - Private run keys and opaque run IDs; duplicates within a plan and across a store
+    are not simulated.
+  - Resumable batches (`max_runs`) and retry of failed simulations.
+  - Grouped development, validation and held-out evaluation partitions by base
+    scenario.
+  - Validation and summary statistics with runtime and storage estimates.
+- **CLI.** `autotrace-ai generate-dataset` and `autotrace-ai dataset-summary`.
+- **Recipes and data.**
+  - `configs/datasets/sample_v1.json` (18 runs), committed as the sample store
+    `datasets/sample`.
+  - `configs/datasets/initial_v1.json` (108 runs), generated into `data/store` and
+    validated.
+- **Boundary.** The public store modules are blind paths; `storage.private` and
+  `datasets` are fault-label readers. Generated runs publish no intervention, because a
+  restored component would name the fault.
 
-Exit criteria: a round-trip test passes; public, true-state and label data are in
-separate files; a campaign produces a reproducible dataset in which fault labels appear
-only in the ground-truth store.
+Measured, `initial_v1` (seed 31415):
+
+- 108 runs completed: 0 simulation failures, 0 invalid runs.
+- Verdicts: 33 FAIL and 75 PASS, with 12 collisions.
+- Nominal runs: 7 of 36 fail.
+- Faulty runs:
+
+  | Fault | Faulty runs | FAIL |
+  |---|---|---|
+  | F01 | 24 | 10 |
+  | F02 | 24 | 8 |
+  | F03 | 24 | 8 |
+
+- Runtime: 58.5 s in total, 0.43 s mean per run.
+- Storage: 10.5 MB.
+- Estimates: about 9 min and 0.1 GB for 1,000 runs, and about 1.5 h and 1 GB for
+  10,000 runs (linear extrapolations).
+
+Exit criteria:
+
+- a round-trip test passes;
+- public, true-state and label data are in separate files;
+- a campaign produces a reproducible dataset in which fault labels appear only in the
+  ground-truth store.
+
+Met: 897 tests pass locally on Windows. Two stores generated from the same recipe
+have the same dataset digest. The committed sample regenerates to its digest. Golden
+scenario hashes and golden run digests are unchanged.
+
+Not done in this phase, by design:
+
+- no runs execute in parallel;
+- no thousands-run batch was run;
+- investigations and counterfactual experiments have tables and round-trip tests but no
+  producer yet (Phases 8 and 9);
+- the `TelemetryRecorder` protocol still has no implementation.
 
 ## Phase 8: Blind ML diagnosis
 

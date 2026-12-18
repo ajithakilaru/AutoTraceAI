@@ -6,8 +6,8 @@ criteria that can be checked by a test or an inspection. Phases are defined in
 
 Status on 2026-12-17: these are met:
 
-- FR-01, FR-02 (longitudinal part), FR-03 and FR-05;
-- FR-06 except the campaigns (AC9);
+- FR-01, FR-02 (longitudinal part), FR-03, FR-04 and FR-05;
+- FR-06, including the campaigns (AC9, Phase 7);
 - FR-14 to FR-17;
 - NFR-02, NFR-03, NFR-04, NFR-06, NFR-07 and NFR-08.
 
@@ -78,6 +78,14 @@ The system shall store telemetry as Parquet and query it with DuckDB.
 - AC3: Public data, true kinematics and fault labels are written to separate files.
 - AC4: Every stored run has a manifest holding the seed, configuration hash, dependency
   versions and schema version.
+- AC5 (added in Phase 7): every stored run records its run identifier, scenario hash,
+  seed, controller name and hash, simulator name and version, and execution status.
+- AC6 (added in Phase 7): dataset generation is reproducible from its recipe and seed
+  (same run identifiers and dataset digest in two stores), resumes after an
+  interruption, and never simulates a stored run key twice.
+- AC7 (added in Phase 7): development, validation and held-out evaluation partitions
+  are assigned by base scenario, so every variant, seed and paired intervention of a
+  base scenario is in the same partition.
 
 ### FR-05 Deterministic safety metrics (Phase 6)
 
@@ -129,7 +137,8 @@ The system shall inject configurable synthetic faults into simulation runs.
 - AC8: Faults are documented as synthetic research constructs, with the observed
   behaviour of every sample configuration and every fault that did not behave as
   expected.
-- AC9 (Phase 7): a campaign runner sweeps scenarios, seeds and faults into a stored dataset.
+- AC9 (Phase 7): a campaign runner sweeps scenarios, seeds and faults into a stored
+  dataset. Met by `autotrace-ai generate-dataset` ([datasets.md](datasets.md)).
 
 ### FR-07 Blind ML failure-pattern identification (Phase 8)
 

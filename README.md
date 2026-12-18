@@ -79,6 +79,15 @@ ground-truth store and is used only to score the diagnosis afterwards.
 
   All thresholds are documented research assumptions. See
   [docs/safety_metrics.md](docs/safety_metrics.md).
+- **An experiment store and synthetic datasets.** DuckDB catalogs and Parquet files,
+  with public diagnostic data and benchmark ground truth in separate halves.
+  Scenarios are sampled by Latin hypercube or constrained random sampling. Datasets
+  hold nominal and faulty runs paired by scenario and seed, with development,
+  validation and held-out evaluation partitions grouped by base scenario. Generation
+  is resumable and never simulates a stored run twice. A 108-run initial dataset was
+  generated and validated (33 FAIL, 75 PASS, 0 invalid, 58 s); a small sample store is
+  committed in [datasets/sample](datasets/sample). See
+  [docs/datasets.md](docs/datasets.md).
 
 ```bash
 uv run autotrace-ai simulate configs/scenarios/emergency_braking.json --plot data/plots/emergency_braking.png
@@ -86,6 +95,8 @@ uv run autotrace-ai simulate configs/scenarios/cut_in.json --gif data/demo/cut_i
 uv run autotrace-ai compare configs/scenarios/stop_and_go.json --fault configs/faults/distance_observation_bias.json --plot data/plots/F02_stop_and_go.png
 uv run autotrace-ai evaluate configs/scenarios/cut_in_close.json --plot data/plots/cut_in_close.png
 uv run python examples/safety_metrics_report.py
+uv run autotrace-ai generate-dataset configs/datasets/initial_v1.json
+uv run autotrace-ai dataset-summary --validate --deep
 ```
 
 ![Emergency braking with v1_clean: speed, gap, acceleration and controller state](docs/images/controllers/emergency_braking.png)
@@ -118,10 +129,11 @@ uv run python -m autotrace_ai.data_dictionary   # regenerate docs/data_dictionar
 ## Repository layout
 
 ```
-configs/            project settings, example scenarios, controller tunings, faults and
-                    safety evaluation settings
+configs/            project settings, example scenarios, controller tunings, faults,
+                    safety evaluation settings and dataset recipes
+datasets/sample/    a small committed experiment store (18 runs)
 docs/               requirements, architecture, simulation, controllers, faults, safety
-                    metrics, roadmap, limitations, decisions
+                    metrics, datasets, roadmap, limitations, decisions
 examples/           runnable examples
 src/autotrace_ai/   the package, one subpackage per responsibility
 tests/              pytest suite
@@ -136,15 +148,17 @@ tests/              pytest suite
 - [Controllers](docs/controllers.md): ACC/AEB equations, states, parameters, results and plots
 - [Faults](docs/faults.md): synthetic fault mechanisms, buffers, interventions and observed outcomes
 - [Safety metrics](docs/safety_metrics.md): telemetry signals, metric definitions, verdict rules, thresholds and measured results
+- [Datasets](docs/datasets.md): experiment store schema, dataset generation, partitions, measured results and storage estimates
 - [Roadmap](docs/roadmap.md): development phases and their status
 - [Limitations](docs/limitations.md): simulation assumptions and research limits
 - [Decisions](docs/decisions.md): architecture decision records
 
 ## Technology
 
-Python 3.11, uv, Pydantic, HighwayEnv, Gymnasium, NumPy, Pillow, matplotlib, Pytest, Ruff
-and mypy today. Planned, phase by phase: Pandas, DuckDB and Parquet, scikit-learn,
-LangGraph, Streamlit and Plotly, with PyTorch as an optional research extension.
+Python 3.11, uv, Pydantic, HighwayEnv, Gymnasium, NumPy, Pillow, matplotlib, DuckDB,
+Apache Arrow and Parquet, Pytest, Ruff and mypy today. Planned, phase by phase:
+scikit-learn, LangGraph, Streamlit and Plotly, with PyTorch as an optional research
+extension.
 
 ## License
 

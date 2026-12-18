@@ -6,6 +6,7 @@ readme = "README.md"
 authors = [{ name = "Ajitha" }]
 requires-python = ">=3.11,<3.12"
 dependencies = [
+    "duckdb>=2.0.1",
     "gymnasium>=1.4.0",
     # The adapter relies on HighwayEnv internals: raise this pin only as described in
     # "Upgrading HighwayEnv" in docs/simulation.md.
@@ -13,6 +14,7 @@ dependencies = [
     "matplotlib>=3.10",
     "numpy>=2.4.6",
     "pillow>=13.0.0",
+    "pyarrow>=26.0.1",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.5",
 ]
@@ -79,4 +81,9 @@ plugins = ["pydantic.mypy"]
 # HighwayEnv ships without type information (no py.typed). See ADR-014.
 [[tool.mypy.overrides]]
 module = ["highway_env", "highway_env.*"]
+ignore_missing_imports = true
+
+# pyarrow ships without type information. See ADR-034.
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*"]
 ignore_missing_imports = true

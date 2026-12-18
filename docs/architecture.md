@@ -35,7 +35,7 @@ Storage and the `TelemetryRecorder` interface have no implementation yet;
 |---|---|---|---|
 | Public | Scenario, telemetry (ego motion, perceived lead, commands), run metadata, failure signature, component interventions | `schemas` | Everyone, including blind diagnosis |
 | True kinematics | True state of every vehicle per step; true and perceived controller signals; telemetry table; safety metric values and evaluation | `ground_truth.reference`, `ground_truth.telemetry`, `ground_truth.evaluation` | Execution loop, safety oracle |
-| Fault labels | Fault type and parameters; experiment hash; intervention applied | `ground_truth.faults` | Execution layer (fault injection), offline scoring |
+| Fault labels | Fault type and parameters; experiment hash; intervention applied; dataset recipes, plans and pairs | `ground_truth.faults`, `ground_truth.dataset` | Execution layer (fault injection, dataset generation), offline scoring |
 
 True kinematics carry no fault label, but they are hidden from the diagnosis all the
 same: comparing the true distance with the perceived distance would reveal an
@@ -51,17 +51,18 @@ from the ego's own measurements.
 | `config` | Project settings, YAML loading. | 1 (done) |
 | `hashing` | Canonical JSON and SHA-256 for any model. | 2 (done) |
 | `schemas` | Public domain models, validation, JSON I/O, scenario hash. | 2 (done) |
-| `ground_truth` | Private models: fault configuration, experiment label, true state, signal trace, telemetry table, safety evaluation. | 2, 5, 6 (done) |
+| `ground_truth` | Private models: fault configuration, experiment label, true state, signal trace, telemetry table, safety evaluation, dataset recipe and record. | 2, 5, 6, 7 (done) |
 | `interfaces` | Protocols between components: `blind` and `execution`. | 2 (done) |
 | `data_dictionary` | Generates `docs/data_dictionary.md` from the models. | 2 (done) |
 | `simulation` | HighwayEnv backend adapter, ideal observation processor, open-loop test controller, run loop with fault layer, telemetry plots. | 3, 5 (done) |
 | `control` | Simulation-only ACC/AEB controller: control laws, states, arbitration, limits. Blind. | 4 (done) |
-| `scenarios` | Scenario builders, background traffic, feasibility checks. Public, blind. | 5 (done) |
-| `faults` | Synthetic fault mechanisms, delay buffers, the fault injector, single and paired experiment runs. Execution layer. | 5 (done); campaigns 7 |
-| `cli` | `autotrace-ai simulate`, `compare` and `evaluate`. | 3–6 (done) |
+| `scenarios` | Scenario builders, background traffic, feasibility checks, parameter spaces with Latin hypercube and constrained random sampling. Public, blind. | 5, 7 (done) |
+| `faults` | Synthetic fault mechanisms, delay buffers, the fault injector, single and paired experiment runs. Execution layer. | 5 (done) |
+| `cli` | `autotrace-ai simulate`, `compare`, `evaluate`, `generate-dataset` and `dataset-summary`. | 3–7 (done) |
 | `telemetry` | Telemetry table from a run's records, consistency checks, run metadata, trace plots. Execution side. | 6 (done) |
 | `safety` | Deterministic safety oracle: geometry, metrics, requirements, verdict, failure signatures, report formatting. Reads true kinematics, never fault labels. | 6 (done) |
-| `storage` | Parquet writing and reading; DuckDB queries over runs. | 7 |
+| `storage` | The experiment store: `public` (DuckDB catalog, Parquet telemetry; blind-readable) and `private` (labels, true kinematics, evaluations, plans). | 7 (done) |
+| `datasets` | Dataset plans (sampling, variants, faults, pairs, run keys), grouped partitions, incremental generation with resume, validation and summary statistics. Execution layer. | 7 (done) |
 | `diagnosis` | Features and ML models over public data; ranked hypotheses. | 8 |
 | `counterfactual` | Single-factor counterfactuals; deterministic verdict rule. | 9 |
 | `minimization` | Reduce a failing scenario to a minimal reproducer. | 10 |
@@ -213,18 +214,20 @@ Definitions and thresholds are in [safety_metrics.md](safety_metrics.md).
 
 ## Data stores
 
-Planned layout under `data/` (git-ignored), from Phase 7:
+From Phase 7 runs are kept in an experiment store, by default `data/store`
+(git-ignored). It has two halves that never share a file:
 
 ```
-data/runs/<run_id>/
-    result.parquet         public: SimulationResult
-    signature.json         public: FailureSignature, if the run failed
-    reference.parquet      private: GroundTruthTrace
-    signals.parquet        private: SignalTrace (true and perceived signals)
-    telemetry.parquet      private: TelemetryTable
-    evaluation.json        private: SafetyEvaluation
-    label.json             private: ExperimentGroundTruth
+<store>/public/          catalog.duckdb, telemetry/<run_id>.parquet, manifests/
+<store>/ground_truth/    ground_truth.duckdb, telemetry/, traces/, signals/ (Parquet), manifests/
 ```
+
+The public catalog holds scenarios, base scenarios, runs (provenance, execution
+status, verdict), failure signatures, dataset manifests and partitions, investigations
+and counterfactual experiments. The ground-truth catalog holds fault labels, safety
+evaluations with requirement results, run records with trace digests, and the recipe,
+plan and pairs of every dataset. Tables, files, the commit protocol and measured
+sizes are in [datasets.md](datasets.md).
 
 ## Dependency rules
 
@@ -232,11 +235,12 @@ data/runs/<run_id>/
 - `schemas` depends only on `hashing`.
 - `ground_truth` depends on `schemas` and `hashing`. The reverse is forbidden.
 - `schemas`, `scenarios`, `interfaces.blind`, `simulation.controllers`, `control`,
+  the public half of `storage` (`public`, `catalog`, `columns`, `layout`, `parquet`),
   `diagnosis`, `counterfactual`, `minimization`, `regression`, `agents` and `dashboard`
   must not import `ground_truth` or `faults`.
 - Fault labels (`ground_truth.faults`, `faults`, or the `ground_truth` package root,
   which re-exports them) are imported only by `ground_truth`, `faults`,
-  `interfaces.execution`, `cli` and `data_dictionary`. The future benchmark evaluator
+  `interfaces.execution`, `storage.private`, `datasets`, `cli` and `data_dictionary`. The future benchmark evaluator
   will be added to this list. `safety` and `telemetry` read true kinematics from
   `ground_truth.reference`, `.telemetry` and `.evaluation` but are not on the list, and
   import no ML or LLM library.

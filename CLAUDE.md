@@ -24,6 +24,8 @@ uv run python examples/fault_severity_sweep.py   # observed outcomes per fault s
 uv run autotrace-ai evaluate configs/scenarios/cut_in_close.json --plot data/plots/cut_in_close.png   # safety metrics and verdict
 uv run python examples/safety_metrics_report.py   # measured metrics report (docs/safety_metrics.md)
 uv run python -m tests.golden_runs   # regenerate golden run digests (deliberately only)
+uv run autotrace-ai generate-dataset configs/datasets/initial_v1.json   # ~100-run dataset into data/store (resumable)
+uv run autotrace-ai dataset-summary --validate --deep   # counts, distributions, runtime, integrity
 uv add <pkg>               # add a runtime dependency
 uv add --dev <pkg>         # add a development dependency
 ```
@@ -40,22 +42,31 @@ never hard-code path separators.
   hidden models (fault configuration, true state). `src/autotrace_ai/interfaces/`:
   Protocols between components.
 - `src/autotrace_ai/scenarios/`: scenario builders, background traffic and feasibility
-  checks (public). `src/autotrace_ai/faults/`: synthetic fault mechanisms, delay
-  buffers, the injector and paired experiments (execution layer, reads ground truth).
+  checks and parameter sampling (public). `src/autotrace_ai/faults/`: synthetic fault
+  mechanisms, delay buffers, the injector and paired experiments (execution layer,
+  reads ground truth).
+- `src/autotrace_ai/storage/`: the experiment store. `public.py` and its helpers
+  (`catalog`, `columns`, `layout`, `parquet`) are blind-readable; `private.py` holds
+  labels, true kinematics, evaluations and plans. `src/autotrace_ai/datasets/`: dataset
+  plans, partitions, resumable generation, validation and summaries (execution layer).
+  Schema and protocol: `docs/datasets.md`.
 - `src/autotrace_ai/telemetry/`: the telemetry table built from a run's records, run
   metadata and trace plots. `src/autotrace_ai/safety/`: the deterministic safety oracle
   (geometry, metrics, requirements, verdict, failure signatures). Both read true
   kinematics; neither may import fault labels.
 - `configs/`: project settings (YAML) and example scenarios, controller tunings,
   faults (including severity variants) and safety evaluation settings and requirement
-  sets (`configs/safety/`), all JSON. Every scenario file in
-  `configs/scenarios` embeds `configs/controllers/v1_clean.json`; a test checks they
-  agree.
+  sets (`configs/safety/`) and dataset recipes (`configs/datasets/`), all JSON. Every
+  scenario file in `configs/scenarios` and every recipe in `configs/datasets` embeds
+  `configs/controllers/v1_clean.json`; tests check they agree.
 - `tests/`: pytest suite.
 - `docs/`: requirements, architecture, simulation, controllers, faults, safety metrics,
-  roadmap, limitations, decisions, data dictionary.
+  datasets, roadmap, limitations, decisions, data dictionary.
 - `examples/`: runnable examples, checked by mypy and run by a test.
-- `data/`: run outputs. Git-ignored; never commit it.
+- `data/`: run outputs and the default experiment store `data/store`. Git-ignored;
+  never commit it.
+- `datasets/sample/`: the committed `sample_v1` store (18 runs). A test regenerates it
+  and compares its dataset digest; regenerate it only deliberately and say so.
 
 ## Engineering rules
 
@@ -94,11 +105,14 @@ never hard-code path separators.
 - Never expose injected fault labels or hidden fault configurations to blind diagnosis
   algorithms. Ground truth is used only to score a diagnosis after it has been made.
 - Code in `schemas`, `scenarios`, `interfaces/blind.py`, `simulation/controllers.py`,
-  `control`, `diagnosis`, `counterfactual`, `minimization`, `regression`, `agents` and
-  `dashboard` must not import `autotrace_ai.ground_truth` or `autotrace_ai.faults`, and
-  must use absolute imports. Only the execution layer (`ground_truth`, `faults`,
-  `interfaces/execution.py`, `cli.py`) and `data_dictionary.py` may import fault
-  labels. `tests/test_boundary.py` enforces both; do not weaken that test.
+  `control`, the public store (`storage/public.py`, `catalog.py`, `columns.py`,
+  `layout.py`, `parquet.py`), `diagnosis`, `counterfactual`, `minimization`,
+  `regression`, `agents` and `dashboard` must not import `autotrace_ai.ground_truth` or
+  `autotrace_ai.faults`, and must use absolute imports. Only the execution layer
+  (`ground_truth`, `faults`, `interfaces/execution.py`, `storage/private.py`,
+  `datasets`, `cli.py`) and `data_dictionary.py` may import fault labels. Blind code
+  reads stored runs through `PublicStore` and never opens the `ground_truth/` half of
+  a store. `tests/test_boundary.py` enforces both; do not weaken that test.
 - Synthetic faults are research constructs. A fault being active is not a failure:
   never mark a run as failed because a fault was injected.
 - True distances and speeds are hidden too, not only fault labels. The blind side

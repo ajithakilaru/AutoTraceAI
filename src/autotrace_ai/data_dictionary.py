@@ -20,14 +20,19 @@ from pydantic_core import to_jsonable_python
 
 from autotrace_ai.ground_truth import (
     ActorState,
+    DatasetConfig,
+    DatasetGroundTruth,
     ExperimentGroundTruth,
     ExperimentSpec,
     FaultConfig,
+    FaultSampling,
     FaultType,
     GroundTruthTrace,
     MetricStatus,
     MetricValue,
+    PlanStatus,
     RequirementStatus,
+    RunRole,
     SafetyEvaluation,
     SafetyMetricResult,
     SafetyMetrics,
@@ -38,22 +43,31 @@ from autotrace_ai.ground_truth import (
     WorldState,
 )
 from autotrace_ai.schemas import (
+    BaseScenario,
     Component,
     ControllerAction,
     ControllerConfig,
     ControllerParameters,
     ControllerState,
     ControllerStatus,
+    CounterfactualExperiment,
+    DatasetManifest,
     EgoState,
+    ExecutionStatus,
     ExperimentMetadata,
     FailureMode,
     FailureSignature,
+    FindingStatus,
     Intervention,
+    Investigation,
     LaneChangeEvent,
+    PartitionContents,
+    PartitionName,
     RequirementSet,
     SafetyEvaluationConfig,
     SafetyMetric,
     SafetyRequirement,
+    SamplingMethod,
     ScenarioConfig,
     ScenarioEvent,
     ScenarioType,
@@ -97,6 +111,11 @@ PUBLIC_MODELS: Final[tuple[type[BaseModel], ...]] = (
     FailureSignature,
     SignatureEvent,
     Intervention,
+    BaseScenario,
+    DatasetManifest,
+    PartitionContents,
+    Investigation,
+    CounterfactualExperiment,
 )
 
 PRIVATE_MODELS: Final[tuple[type[BaseModel], ...]] = (
@@ -114,6 +133,9 @@ PRIVATE_MODELS: Final[tuple[type[BaseModel], ...]] = (
     SafetyMetrics,
     SafetyMetricResult,
     SafetyEvaluation,
+    DatasetConfig,
+    FaultSampling,
+    DatasetGroundTruth,
 )
 
 ENUMS: Final[tuple[type[Enum], ...]] = (
@@ -129,6 +151,12 @@ ENUMS: Final[tuple[type[Enum], ...]] = (
     RequirementStatus,
     FaultType,
     Component,
+    SamplingMethod,
+    PartitionName,
+    ExecutionStatus,
+    FindingStatus,
+    RunRole,
+    PlanStatus,
 )
 
 _SCALAR_NAMES: Final[dict[type, str]] = {

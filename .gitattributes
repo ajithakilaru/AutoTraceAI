@@ -1,0 +1,2 @@
+# The committed sample dataset is binary data; never convert its line endings.
+datasets/sample/** -text

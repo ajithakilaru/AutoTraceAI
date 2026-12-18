@@ -10,9 +10,11 @@ in every phase.
   - scenarios can be built;
   - they can be simulated in HighwayEnv with the simulation-only ACC/AEB controller;
   - runs can be made in nominal and fault-injected pairs;
-  - runs can be judged PASS, FAIL or INVALID by the deterministic safety oracle.
+  - runs can be judged PASS, FAIL or INVALID by the deterministic safety oracle;
+  - runs can be stored, and synthetic datasets of paired runs can be generated,
+    resumed, validated and summarised (Phase 7).
 
-  Runs and evaluations are kept in memory only; storage comes in Phase 7.
+  No diagnosis exists yet (Phase 8).
 - The three original example scenarios complete nominally with the v1_clean tuning; a
   constant-speed ego collides in all three. Every sample fault configuration has been run.
   Collisions occur with F01 1.5 s, F02 +8 m and F03 2.0 s in specific scenarios. One
@@ -158,6 +160,46 @@ Definitions are in [safety_metrics.md](safety_metrics.md).
   `__init__`, which re-exports the fault label models. So `ground_truth.faults` is
   loaded, but never read, when the oracle is imported. The runtime boundary test
   therefore checks only that the fault injection package `faults` is not loaded.
+
+## Experiment store and datasets
+
+Details in [datasets.md](datasets.md).
+
+- **Sampling ranges are choices.** The parameter ranges and constraints of each
+  scenario type are the developer's choices. They are not drawn from naturalistic
+  driving data or from a standard, and they decide how often runs fail: in `initial_v1`,
+  7 of 36 nominal runs fail (6 of them cut-ins), so some sampled scenarios are beyond the
+  simulation-only controller without any fault.
+- **Latin hypercube stratification is approximate.** A rejected point is replaced by a
+  constrained random draw, so the strata are exact only when nothing is rejected. The
+  number of rejections is reported. With few base scenarios per type the coverage of
+  an 8-dimensional space is thin.
+- **Seeds hardly vary the scenarios.** The scripted scenarios draw no random numbers,
+  so the scenario seed does not change a trajectory. Variants differ by their jittered
+  parameters; their seeds matter only once background traffic is sampled.
+- **Recipes with seeds are public.** The dataset seed fixes the plan, including which
+  run carries which fault. The committed recipes contain their seeds, so their
+  "held-out" partition is reproducible but not secret. For a real held-out benchmark,
+  keep the recipe (or at least its seed) out of the repository; the seed is never
+  written to the public half of a store.
+- **The paired design is visible.** Runs that share a scenario hash form a group with
+  exactly one nominal run. A blind method could exploit this structure, for example by
+  comparing runs within a group. Phase 8 must either state that it uses the grouping or
+  hide it from the method.
+- **Public intervention is withheld.** Generated restoration runs record an empty
+  intervention publicly, because their restored component names the fault. A blind
+  reader sees them as runs identical to their nominal partner.
+- **One oracle per store.** A store keeps one oracle setting and one requirement set.
+  Judging the same runs differently needs another store.
+- **Runtime and storage estimates are linear.** They extrapolate 108 runs on one
+  Windows machine in one process. Catalog growth, other hardware and other scenario
+  mixes are not measured.
+- **No parallel execution.** Runs execute one at a time.
+- **Partitions are per dataset.** A base scenario drawn by two datasets (which needs
+  the same point) can sit in different partitions of each.
+- **The sample dataset is binary data in git.** `datasets/sample` (2.3 MB) must be
+  regenerated deliberately when simulated behaviour or the run keys change; a test
+  fails until it is.
 
 ## Diagnosis and machine learning
 

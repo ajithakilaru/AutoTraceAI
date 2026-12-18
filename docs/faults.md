@@ -378,5 +378,6 @@ uv run python examples/paired_fault_run.py
   observation fault affects both. This is a property of the controller under test.
 - **Sample-and-hold timing.** Delays are resolved at the control period (0.1 s).
   Sub-period delays round up.
-- **Single runs per configuration.** The scenarios are deterministic. There is no
-  sampling over seeds or scenario variations yet; campaigns come in Phase 7.
+- **Single runs per configuration.** The scenarios are deterministic. The sample
+  configurations above are single runs. Since Phase 7, synthetic datasets sample
+  scenario parameters and fault severities; see [datasets.md](datasets.md).

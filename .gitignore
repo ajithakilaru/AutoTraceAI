@@ -21,6 +21,9 @@ data/
 *.parquet
 *.duckdb
 *.duckdb.wal
+# ...except the small committed sample dataset (see docs/datasets.md).
+!datasets/sample/**/*.parquet
+!datasets/sample/**/*.duckdb
 
 # Editors and OS
 .vscode/

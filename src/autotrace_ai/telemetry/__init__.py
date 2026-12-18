@@ -8,5 +8,5 @@
   evaluation.
 
 The table holds true and observed signals side by side and is therefore ground truth.
-Writing runs to disk is roadmap phase 7 (see ``docs/roadmap.md``).
+Runs are written to disk by :mod:`autotrace_ai.storage` (see ``docs/datasets.md``).
 """

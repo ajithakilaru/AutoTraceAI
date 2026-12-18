@@ -15,13 +15,16 @@ from autotrace_ai.schemas.telemetry import ExperimentMetadata, SimulationResult
 from autotrace_ai.simulation.runner import RunOutcome
 
 RECORDED_DEPENDENCIES: Final = (
+    "duckdb",
     "gymnasium",
     "highway-env",
     "matplotlib",
     "numpy",
+    "pyarrow",
     "pydantic",
 )
-"""Installed distributions whose versions are recorded with every run."""
+"""Installed distributions whose versions are recorded with every run. DuckDB and
+pyarrow write the stored records; the others produce or validate them."""
 
 
 def dependency_versions() -> dict[str, str]:

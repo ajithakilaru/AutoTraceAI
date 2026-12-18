@@ -476,6 +476,70 @@ Components that behave nominally in a run, whatever the hidden configuration say
 |---|---|---|---|---|---|
 | `restore_nominal` | list of Component | - | length ≤ 3 | `[]` | Components forced to nominal behaviour for the whole run. Stored sorted; each at most once. |
 
+### BaseScenario
+
+One sampled point of a scenario type's parameter space.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `base_scenario_id` | string | - | matches `^[a-z]{2}_[0-9a-f]{12}$` | required | Type code and the first 12 hex digits of the hash of type and parameters. |
+| `scenario_type` | ScenarioType | - | - | required | Kind of scenario. |
+| `sampling_method` | SamplingMethod | - | - | required | How the point was drawn. |
+| `parameters` | map of string to float | - | length ≥ 1 | required | Sampled parameter values, keyed by name. Every name ends in its unit suffix, for example initial_gap_m. |
+
+### DatasetManifest
+
+Public description of a dataset: what it contains and how it is partitioned.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `name` | string | - | matches `^[a-z][a-z0-9_]{0,63}$` | required | Dataset name, unique within its store. |
+| `description` | string | - | length ≤ 500 | `""` | Free text. |
+| `created_at_utc` | AwareDatetime | - | - | required | When the dataset was registered. |
+| `autotrace_version` | string | - | length ≥ 1, length ≤ 64 | required | Package version. |
+| `simulator_name` | string | - | length ≥ 1, length ≤ 64 | required | Simulation backend. |
+| `simulator_version` | string | - | length ≥ 1, length ≤ 64 | required | Backend version. |
+| `oracle_config_name` | string | - | length ≥ 1, length ≤ 32 | required | Safety oracle settings the runs were judged by. |
+| `oracle_config_hash` | string | - | matches `^[0-9a-f]{64}$` | required | Hash of those settings. |
+| `requirement_set_name` | string | - | length ≥ 1, length ≤ 64 | required | Requirement set the runs were judged against; 'scenario' for each scenario's own requirements. |
+| `run_count` | int | - | ≥ 0 | required | Number of runs in the dataset. |
+| `partitions` | map of PartitionName to PartitionContents | - | - | required | Contents of each partition. |
+
+### PartitionContents
+
+The base scenarios and runs of one partition of a dataset.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `base_scenario_ids` | list of string | - | - | `[]` | Base scenarios in the partition, sorted. |
+| `run_ids` | list of string | - | - | `[]` | Runs in the partition, sorted. |
+
+### Investigation
+
+A diagnosis of one failed run. Written by the blind side; filled in from Phase 8.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `investigation_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Opaque identifier of the investigation. |
+| `target_run_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | The failed run under investigation. |
+| `created_at_utc` | AwareDatetime | - | - | required | When the investigation was opened. |
+| `hypothesis` | string | - | length ≥ 1, length ≤ 500 | required | Candidate failure mechanism, in words. |
+| `finding_status` | FindingStatus | - | - | `"hypothesis"` | Hypothesis until counterfactual evidence promotes or rejects it. |
+
+### CounterfactualExperiment
+
+A re-run of a scenario with named components restored, requested by an investigation.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `experiment_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Opaque identifier of the experiment. |
+| `investigation_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Investigation that requested it. |
+| `original_run_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Run whose scenario and seed are re-used. |
+| `intervention` | Intervention | - | - | required | Components restored to nominal. |
+| `counterfactual_run_id` | string or null | - | - | `null` | The resulting run. Null until it has been executed. |
+| `created_at_utc` | AwareDatetime | - | - | required | When the experiment was requested. |
+
 ## Private ground-truth schemas
 
 Never readable by blind diagnosis. See the visibility table above.
@@ -682,6 +746,60 @@ The safety oracle's judgement of one run.
 | `requirement_results` | list of SafetyMetricResult | - | - | `[]` | One result per requirement, sorted by identifier. |
 | `first_violation_time_s` | float or null | s | ≥ 0, ≤ 300 | `null` | Earliest violation of any requirement. Null unless the verdict is fail. |
 
+### DatasetConfig
+
+The full, private recipe of a generated dataset.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `name` | string | - | matches `^[a-z][a-z0-9_]{0,63}$` | required | Dataset name, unique within a store. |
+| `description` | string | - | length ≤ 500 | `""` | Free text. |
+| `seed` | int | - | ≥ 0, ≤ 4294967295 | required | Master seed. Every random choice of the dataset comes from generators seeded from it. Keep it private for a held-out benchmark: with the seed and this configuration the fault of every run can be recomputed. |
+| `controller` | ControllerParameters | - | - | required | Tuning of the controller under test, embedded in every scenario. |
+| `sampling_method` | SamplingMethod | - | - | `"latin_hypercube"` | How base scenarios are drawn. |
+| `scenario_types` | list of ScenarioType | - | length ≥ 1 | `["emergency_braking", "cut_in", "stop_and_go"]` | Scenario types to sample. |
+| `base_scenarios_per_type` | int | - | ≥ 1, ≤ 1000 | required | Base scenarios drawn per scenario type. |
+| `variants_per_base` | int | - | ≥ 1, ≤ 20 | `1` | Variants per base scenario. Variant 0 is the base itself; the others perturb every parameter and use their own seed. |
+| `variant_jitter_percent` | int | - | ≥ 0, ≤ 25 | `5` | Largest perturbation of a variant's parameter, in percent of the parameter's range. |
+| `faults` | FaultSampling | - | - | `{"fault_types": ["braking_response_delay", "distance_observation_bias", "relative_velocity_observation_delay"], "faults_per_variant": 1, "min_brake_delay_s": 0.2, "max_brake_delay_s": 1.5, "min_bias_magnitude_m": 2.0, "max_bias_magnitude_m": 10.0, "positive_bias_percent": 75, "min_relative_velocity_delay_s": 0.2, "max_relative_velocity_delay_s": 2.0, "max_activation_time_s": 2.0, "restoration_runs": false}` | How faulty runs are drawn. |
+| `development_percent` | int | - | ≥ 0, ≤ 100 | `60` | Share of base scenarios for development. |
+| `validation_percent` | int | - | ≥ 0, ≤ 100 | `20` | Share of base scenarios for validation. |
+| `evaluation_percent` | int | - | ≥ 0, ≤ 100 | `20` | Share of base scenarios held out for the final evaluation. |
+| `requirement_set` | RequirementSet or null | - | - | `null` | Requirements every run is judged against; null for each scenario's own. |
+| `oracle` | SafetyEvaluationConfig | - | - | `{"schema_version": 1, "name": "eval_v1", "lateral_overlap_margin_m": 0.0, "ttc_min_closing_speed_mps": 0.1, "critical_ttc_s": 1.5, "headway_min_speed_mps": 1.0, "brake_stimulus_deceleration_mps2": 2.0, "brake_response_deceleration_mps2": 0.5}` | Safety oracle settings. |
+
+### FaultSampling
+
+How the faulty runs of each scenario variant are drawn.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `fault_types` | list of FaultType | - | length ≥ 1 | `["braking_response_delay", "distance_observation_bias", "relative_velocity_observation_delay"]` | Fault types to inject, without nominal. Each at most once. |
+| `faults_per_variant` | int | - | ≥ 1, ≤ 3 | `1` | Faulty runs per variant, each of another type. |
+| `min_brake_delay_s` | float | s | > 0, ≤ 2 | `0.2` | Smallest F01 braking response delay. |
+| `max_brake_delay_s` | float | s | > 0, ≤ 2 | `1.5` | Largest F01 braking response delay. |
+| `min_bias_magnitude_m` | float | m | ≥ 0.1, ≤ 20 | `2.0` | Smallest magnitude of the F02 distance bias. |
+| `max_bias_magnitude_m` | float | m | ≥ 0.1, ≤ 20 | `10.0` | Largest magnitude of the F02 distance bias. |
+| `positive_bias_percent` | int | - | ≥ 0, ≤ 100 | `75` | Chance, in percent, that an F02 bias is positive (lead looks farther away, the unsafe direction). |
+| `min_relative_velocity_delay_s` | float | s | > 0, ≤ 2 | `0.2` | Smallest F03 relative velocity delay. |
+| `max_relative_velocity_delay_s` | float | s | > 0, ≤ 2 | `2.0` | Largest F03 relative velocity delay. |
+| `max_activation_time_s` | float | s | ≥ 0, ≤ 10 | `2.0` | Latest fault activation time; drawn uniformly from 0 to this. |
+| `restoration_runs` | bool | - | - | `false` | Also run each faulty experiment with its faulty component restored to nominal, as a reference for counterfactual validation. |
+
+### DatasetGroundTruth
+
+The private record of a dataset: its recipe and a digest of its results.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `config` | DatasetConfig | - | - | required | The recipe. |
+| `config_hash` | string | - | matches `^[0-9a-f]{64}$` | required | Hash of the recipe. |
+| `planned_runs` | int | - | ≥ 0 | required | Distinct runs in the plan. |
+| `completed_runs` | int | - | ≥ 0 | required | Runs executed or re-used so far. |
+| `dataset_digest` | string or null | - | - | `null` | SHA-256 over every run's identifier, true-state trace digest and verdict, in run-identifier order. Null until every planned run has been executed. Two generations of one recipe with the same software give the same digest. |
+
 ## Enumerations
 
 ### ScenarioType
@@ -755,3 +873,39 @@ Values: `nominal`, `braking_response_delay`, `distance_observation_bias`, `relat
 Signal paths of the vehicle under test that an intervention can restore.
 
 Values: `brake_actuation`, `distance_sensing`, `relative_speed_sensing`
+
+### SamplingMethod
+
+How base scenarios are drawn from a parameter space.
+
+Values: `latin_hypercube`, `random`
+
+### PartitionName
+
+Partitions of a dataset, assigned per base scenario.
+
+Values: `development`, `validation`, `evaluation`
+
+### ExecutionStatus
+
+Whether the simulation of a run finished.
+
+Values: `completed`, `simulation_failed`
+
+### FindingStatus
+
+Status of a finding about a candidate failure mechanism.
+
+Values: `hypothesis`, `supported_contributing_factor`, `not_supported`, `inconclusive`
+
+### RunRole
+
+Role of a planned run within its scenario variant. Private: it names the faulty run.
+
+Values: `nominal`, `faulty`, `restored`
+
+### PlanStatus
+
+Execution state of a planned run.
+
+Values: `pending`, `completed`, `failed`

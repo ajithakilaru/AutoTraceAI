@@ -12,14 +12,22 @@ Commands:
   telemetry and judge it with the deterministic safety oracle: metrics, requirement
   outcomes, the verdict pass, fail or invalid, and the failure signature. Optionally
   write a trace plot.
+* ``generate-dataset``: plan and run a synthetic dataset of nominal and faulty paired
+  experiments into an experiment store, incrementally: a repeated call resumes where an
+  interrupted one stopped and never simulates a stored run again.
+* ``dataset-summary``: print the counts, fault and verdict distributions, partitions,
+  runtime and storage of a stored dataset, and optionally validate it.
 
-``compare`` and ``evaluate`` are operator tools of the execution layer: they read a
-fault configuration and print true values. Their output is ground truth and must not
-be fed to a blind diagnosis.
+``compare``, ``evaluate``, ``generate-dataset`` and ``dataset-summary`` are operator
+tools of the execution layer: they read fault configurations and print true values or
+fault distributions. Their output is ground truth and must not be fed to a blind
+diagnosis.
 
 Exit codes: 0 when the simulation ran and was judged (a collision or a fail verdict is
-a valid outcome), 1 when the simulator failed (the run is then invalid), 2 for invalid
-input, including an infeasible scenario.
+a valid outcome), 1 when the simulator failed (the run is then invalid) or, for the
+dataset commands, when a run's simulation failed or validation found a problem, 2 for
+invalid input, including an infeasible scenario, a conflicting dataset recipe or a plan
+larger than allowed.
 """
 
 import argparse
@@ -33,6 +41,14 @@ from numpy.typing import NDArray
 from pydantic import ValidationError
 
 from autotrace_ai.control.controller import AccAebController
+from autotrace_ai.datasets.runner import (
+    DEFAULT_MAX_PLANNED_RUNS,
+    DatasetConflictError,
+    PlanTooLargeError,
+    generate_dataset,
+)
+from autotrace_ai.datasets.summary import format_summary, summarize
+from autotrace_ai.datasets.validation import validate_dataset
 from autotrace_ai.faults.experiment import (
     ObservedBehaviour,
     PairComparison,
@@ -40,6 +56,7 @@ from autotrace_ai.faults.experiment import (
     run_experiment,
     run_pair,
 )
+from autotrace_ai.ground_truth.dataset import DatasetConfig, PlanStatus
 from autotrace_ai.ground_truth.faults import ExperimentSpec, FaultConfig, FaultType
 from autotrace_ai.ground_truth.reference import WorldState
 from autotrace_ai.hashing import model_hash
@@ -58,11 +75,17 @@ from autotrace_ai.simulation.errors import SimulationError
 from autotrace_ai.simulation.highway_env_backend import HighwayEnvBackend, RenderMode
 from autotrace_ai.simulation.observation import IdealLeadObservationProcessor
 from autotrace_ai.simulation.runner import RunOutcome, run_scenario
+from autotrace_ai.storage.layout import StoreLayout
+from autotrace_ai.storage.private import GroundTruthStore, PlanEntry
+from autotrace_ai.storage.public import StoreSettingsError
 from autotrace_ai.telemetry.metadata import experiment_metadata, simulation_result
 
 EXIT_OK = 0
 EXIT_SIMULATION_FAILED = 1
 EXIT_INVALID_INPUT = 2
+
+DEFAULT_STORE = Path("data/store")
+"""Default experiment store of the dataset commands (git-ignored)."""
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -190,6 +213,62 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     evaluate_parser.add_argument(
         "--plot", type=Path, help="write a PNG trace plot with the safety evaluation"
+    )
+
+    generate = commands.add_parser(
+        "generate-dataset",
+        help="generate or resume a synthetic dataset of paired experiments",
+        description="Plan a dataset from a recipe (sampled base scenarios, variants, "
+        "nominal and faulty paired runs, grouped partitions) and execute its pending "
+        "runs into an experiment store. Calling it again with the same recipe resumes; "
+        "stored runs are never simulated twice. Faults are synthetic research constructs.",
+    )
+    generate.add_argument("config", type=Path, help="dataset recipe JSON, e.g. configs/datasets/")
+    generate.add_argument(
+        "--store",
+        type=Path,
+        default=DEFAULT_STORE,
+        help=f"experiment store directory (default: {DEFAULT_STORE.as_posix()})",
+    )
+    generate.add_argument(
+        "--max-runs", type=int, metavar="N", help="execute at most N runs in this call"
+    )
+    generate.add_argument(
+        "--retry-failed", action="store_true", help="execute runs whose simulation failed again"
+    )
+    generate.add_argument(
+        "--allow-large",
+        action="store_true",
+        help=f"accept a plan of more than {DEFAULT_MAX_PLANNED_RUNS} runs; estimate its "
+        "time with dataset-summary on a smaller dataset first",
+    )
+    generate.add_argument(
+        "--quiet", action="store_true", help="do not print a line per executed run"
+    )
+
+    summary_parser = commands.add_parser(
+        "dataset-summary",
+        help="summarise, and optionally validate, a stored dataset",
+        description="Print a stored dataset's counts, fault and verdict distributions, "
+        "partitions, runtime and storage, with linear estimates for larger batches. The "
+        "report shows ground truth.",
+    )
+    summary_parser.add_argument(
+        "--store",
+        type=Path,
+        default=DEFAULT_STORE,
+        help=f"experiment store directory (default: {DEFAULT_STORE.as_posix()})",
+    )
+    summary_parser.add_argument(
+        "--dataset", help="dataset name; may be left out when the store holds one dataset"
+    )
+    summary_parser.add_argument(
+        "--validate", action="store_true", help="also check the dataset's integrity"
+    )
+    summary_parser.add_argument(
+        "--deep",
+        action="store_true",
+        help="with --validate, also re-read every true-state trace and compare its digest",
     )
     return parser
 
@@ -636,6 +715,91 @@ def _evaluate(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _generate_dataset(args: argparse.Namespace) -> int:
+    try:
+        config = load_json(args.config, DatasetConfig)
+    except (OSError, ValidationError) as exc:
+        print(f"error: cannot read the dataset recipe {args.config}: {exc}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+
+    def progress(
+        number: int, total: int, entry: PlanEntry, status: PlanStatus, wall_time_s: float
+    ) -> None:
+        if not args.quiet:
+            print(f"[{number:>4}/{total}] {entry.run_id}  {status.value:<9} {wall_time_s:6.2f} s")
+
+    try:
+        report = generate_dataset(
+            args.store,
+            config,
+            HighwayEnvBackend,
+            max_runs=args.max_runs,
+            retry_failed=args.retry_failed,
+            allow_large=args.allow_large,
+            progress=progress,
+        )
+    except PlanTooLargeError as exc:
+        print(f"error: {exc}; on the command line: --allow-large", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    except (DatasetConflictError, StoreSettingsError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    rejected = ", ".join(f"{name} {count}" for name, count in report.rejected_points.items())
+    times = report.run_wall_times_s
+    lines = [
+        f"dataset       : {report.dataset} ({'resumed' if report.resumed else 'new'})",
+        f"store         : {args.store}",
+        f"planned runs  : {report.planned_runs} ({report.reused_runs} re-used from the store, "
+        f"{report.duplicates_removed} duplicate plan entries removed)",
+        f"rejected draws: {rejected}",
+        f"executed      : {report.executed} ({report.failed} simulation failures)",
+        f"pending       : {report.pending}",
+    ]
+    if times:
+        lines.append(
+            f"run time      : {sum(times):.1f} s, mean {sum(times) / len(times):.2f} s per run"
+        )
+    lines.append(f"wall time     : {report.wall_time_s:.1f} s")
+    if report.pending:
+        lines.append("note          : run the same command again to continue")
+    print("\n".join(lines))
+    return EXIT_SIMULATION_FAILED if report.failed else EXIT_OK
+
+
+def _dataset_summary(args: argparse.Namespace) -> int:
+    layout = StoreLayout(args.store)
+    if not (layout.public_catalog.is_file() and layout.private_catalog.is_file()):
+        print(f"error: no experiment store at {args.store}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    with GroundTruthStore(args.store, read_only=True) as private:
+        names = private.dataset_names()
+    name = args.dataset
+    if name is None:
+        if len(names) != 1:
+            print(
+                f"error: the store holds {len(names)} datasets ({', '.join(names)}); "
+                "choose one with --dataset",
+                file=sys.stderr,
+            )
+            return EXIT_INVALID_INPUT
+        name = names[0]
+    if name not in names:
+        print(f"error: no dataset {name!r} in {args.store}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    print(format_summary(summarize(args.store, name)))
+    if not args.validate:
+        return EXIT_OK
+    report = validate_dataset(args.store, name, deep=args.deep)
+    depth = "deep" if args.deep else "shallow"
+    if report.ok:
+        print(f"validation       : OK ({report.checked_runs} runs, {depth})")
+        return EXIT_OK
+    print(f"validation       : {len(report.problems)} problems ({depth})")
+    for problem in report.problems:
+        print(f"  {problem}")
+    return EXIT_SIMULATION_FAILED
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line and return the exit code."""
     args = _build_parser().parse_args(argv)
@@ -645,6 +809,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _compare(args)
     if args.command == "evaluate":
         return _evaluate(args)
+    if args.command == "generate-dataset":
+        return _generate_dataset(args)
+    if args.command == "dataset-summary":
+        return _dataset_summary(args)
     return EXIT_INVALID_INPUT  # pragma: no cover - argparse rejects unknown commands
 
 

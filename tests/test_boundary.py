@@ -26,6 +26,12 @@ BLIND_PATHS = [
     "regression",
     "agents",
     "dashboard",
+    # The public half of the experiment store: blind code reads its data through these.
+    "storage/public.py",
+    "storage/catalog.py",
+    "storage/columns.py",
+    "storage/layout.py",
+    "storage/parquet.py",
 ]
 FORBIDDEN_PREFIXES = ("autotrace_ai.ground_truth", "autotrace_ai.faults")
 
@@ -37,7 +43,9 @@ FAULT_READERS = [
     "ground_truth",  # defines the fault schemas
     "faults",  # fault injection and experiment execution
     "interfaces/execution.py",  # the FaultInjector protocol
-    "cli.py",  # operator front end of the execution layer: `compare`
+    "cli.py",  # operator front end of the execution layer: `compare`, `generate-dataset`
+    "storage/private.py",  # the ground-truth half of the experiment store
+    "datasets",  # dataset generation: plans faults, stores labels, reports distributions
     "data_dictionary.py",  # documents the private schemas
 ]
 
@@ -45,6 +53,8 @@ ALL_MODELS = data_dictionary.PUBLIC_MODELS + data_dictionary.PRIVATE_MODELS
 
 # Float fields whose unit is stated by a neighbouring `unit` field instead of the name.
 UNIT_GIVEN_BY_UNIT_FIELD = {"threshold", "value"}
+# Mappings whose keys carry the unit suffix; the model validates every key.
+UNIT_GIVEN_BY_KEY = {"parameters"}
 
 
 def _python_files(relative: str) -> list[Path]:
@@ -76,7 +86,7 @@ def test_blind_code_does_not_import_ground_truth(relative: str) -> None:
 def test_importing_public_code_does_not_load_ground_truth() -> None:
     code = (
         "import sys, autotrace_ai.schemas, autotrace_ai.scenarios, autotrace_ai.control, "
-        "autotrace_ai.interfaces.blind; "
+        "autotrace_ai.interfaces.blind, autotrace_ai.storage.public; "
         "sys.exit(any(m.startswith(('autotrace_ai.ground_truth', 'autotrace_ai.faults')) "
         "for m in sys.modules))"
     )
@@ -113,7 +123,8 @@ def _holds_float(model: type[BaseModel], name: str) -> bool:
 @pytest.mark.parametrize("model", ALL_MODELS, ids=lambda model: model.__name__)
 def test_every_physical_quantity_names_its_unit(model: type[BaseModel]) -> None:
     for name in model.model_fields:
-        if _holds_float(model, name) and name not in UNIT_GIVEN_BY_UNIT_FIELD:
+        exempt = UNIT_GIVEN_BY_UNIT_FIELD | UNIT_GIVEN_BY_KEY
+        if _holds_float(model, name) and name not in exempt:
             assert unit_of(name) is not None, f"{model.__name__}.{name} has no unit suffix"
 
 

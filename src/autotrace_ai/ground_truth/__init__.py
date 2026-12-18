@@ -9,7 +9,9 @@ Three kinds of hidden data live here:
   (:mod:`autotrace_ai.ground_truth.telemetry`), read only by the execution loop, the
   safety oracle and evaluation;
 * the safety oracle's metrics and verdicts (:mod:`autotrace_ai.ground_truth.evaluation`),
-  which are computed from true kinematics.
+  which are computed from true kinematics;
+* the recipe of a generated dataset (:mod:`autotrace_ai.ground_truth.dataset`), which
+  includes how its faults were drawn.
 
 Blind components (``schemas``, ``scenarios``, ``interfaces.blind``, ``control``,
 ``diagnosis``, ``counterfactual``, ``minimization``, ``regression``, ``agents``,
@@ -17,6 +19,13 @@ Blind components (``schemas``, ``scenarios``, ``interfaces.blind``, ``control``,
 and lists which modules may read fault labels at all.
 """
 
+from autotrace_ai.ground_truth.dataset import (
+    DatasetConfig,
+    DatasetGroundTruth,
+    FaultSampling,
+    PlanStatus,
+    RunRole,
+)
 from autotrace_ai.ground_truth.evaluation import (
     MetricStatus,
     MetricValue,
@@ -42,14 +51,19 @@ from autotrace_ai.ground_truth.telemetry import TelemetryRow, TelemetryTable
 
 __all__ = [
     "ActorState",
+    "DatasetConfig",
+    "DatasetGroundTruth",
     "ExperimentGroundTruth",
     "ExperimentSpec",
     "FaultConfig",
+    "FaultSampling",
     "FaultType",
     "GroundTruthTrace",
     "MetricStatus",
     "MetricValue",
+    "PlanStatus",
     "RequirementStatus",
+    "RunRole",
     "SafetyEvaluation",
     "SafetyMetricResult",
     "SafetyMetrics",
