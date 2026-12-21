@@ -784,3 +784,101 @@ Consequences:
   limitations).
 - The paired structure itself is visible to blind code (runs sharing a scenario hash);
   Phase 8 has to account for it.
+
+## ADR-038: Feature engineering in `autotrace_ai.ml`, with a restricted and an assisted set
+
+Date: 2026-12-21. Status: Accepted.
+
+Context: Phase 8 starts with exploratory analysis and reusable feature extraction. The
+features must serve blind diagnosis, which may not see fault labels or true
+kinematics, and also provide a simulator-assisted reference set that uses ground truth.
+
+Decision:
+
+- **Package.** Feature code lives in `src/autotrace_ai/ml/`. Its modules are blind
+  except `ml.assisted`, which `ml/__init__` never imports.
+  - Blind modules may not import `ground_truth`, `faults`, `safety`, `telemetry`,
+    `storage.private`, `datasets`, `cli` or `ml.assisted`.
+  - `tests/test_boundary.py` checks their imports and what importing them loads.
+- **Two sets.**
+  - **Restricted** features use the public telemetry and the public scenario script.
+  - **Assisted** features also use true kinematics. They read an explicit column list
+    of each run's telemetry table, never the ground-truth catalog (labels,
+    evaluations, plans), the traces or the signals. They also never read the
+    fault-layer columns (`ideal_*`, `applied_acceleration_mps2`), whose difference to
+    the observed or commanded value is the injected fault value.
+  - Assisted tables are stored in the ground-truth half.
+- **Registry.** Each feature is a `FeatureSpec`: name with unit suffix, unit, set,
+  availability outside simulation, family, definition, interpretation, when NaN.
+  `docs/feature_catalog.md` is generated from it.
+- **Labels for analysis.** Joins of public data with labels for notebooks live in
+  `datasets.analysis` (execution layer), not in `ml`.
+- **Dependencies.**
+  - `pandas` is used for feature tables and `scikit-learn` for imputation, scaling and
+    grouped folds. scikit-learn has no type information, so it gets a mypy override.
+  - Development only: `pandas-stubs`, plus `nbformat`, `nbclient` and `ipykernel` to
+    execute the notebooks.
+
+Consequences:
+
+- A blind model can be trained on restricted tables without access to the ground-truth
+  half; a test extracts them from a store that has only the public half.
+- The assisted set is not label-free in effect: its residuals track injected values
+  (Spearman 0.996 for the distance bias). It is a reference, never a diagnostic input.
+- The safety oracle's functions are reused for the assisted safety features, so they
+  equal the stored metrics.
+
+## ADR-039: Anchor events, fixed windows and versioned feature tables
+
+Date: 2026-12-21. Status: Accepted.
+
+Context: Runs have different lengths (collisions end them early) and the decisive
+moment falls at a different time in every sampled scenario. Features must be
+reproducible and must not be silently reused after a definition changes.
+
+Decision:
+
+- **Anchor event.** The anchor is the first scripted event of a non-background actor
+  that brakes or changes into the ego's lane; it is taken from the public scenario
+  configuration.
+- **Windows.** A fixed grid from 2 s before to 6 s after the anchor, at the control
+  period. A `present` mask marks grid points the run does not cover (before its start,
+  after an early end). Missing signals stay NaN.
+- **Versioning.**
+  - `FEATURE_PIPELINE_VERSION` names the feature definitions.
+  - A specification hash covers the version, the specifications and the
+    `FeatureConfig`.
+  - Every table carries a `FeatureTableManifest` with run-set and content hashes and
+    library versions, and is re-used only if specification and run set match.
+  - File names carry the version.
+- **Metadata is not a feature.** Grouping, partition, scenario type, trace length and
+  anchor time are metadata columns. Trace length encodes collisions and stays out of
+  the inputs.
+- **Preprocessing.** Imputation (development median plus missingness indicators) and
+  scaling are fitted on development rows only, with no way to fit on others.
+  Cross-validation folds are grouped by base scenario.
+
+Consequences:
+
+- Event-aligned features need the scripted event times, so they are available on a
+  proving ground but not from public-road logs (marked in the catalog).
+- A change of thresholds or definitions produces a new specification hash and a fresh
+  table; old versions remain side by side.
+
+## ADR-040: Phase 8 delivered in two parts
+
+Date: 2026-12-21. Status: Accepted.
+
+Context: The Phase 8 request of 2026-12-21 asks for exploratory analysis and feature
+engineering only. The roadmap's Phase 8 also includes anomaly detection, clustering,
+classification and offline evaluation.
+
+Decision: Phase 8 is split into two parts:
+
+- **Part A** (exploratory analysis and features) is done now.
+- **Part B** (diagnosis models and offline evaluation) follows when requested.
+
+Phase numbers do not change.
+
+Consequences: FR-07 is partly met. AC1 (feature extraction reads public data only) is
+met. AC2 (ranked hypotheses) and AC3 (held-out evaluation) wait for Part B.

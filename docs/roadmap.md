@@ -27,7 +27,7 @@ campaigns. Phases 8 to 15 keep their numbers (ADR-027).
 | 5 | Scenarios and fault injection | Complete (2026-12-17) |
 | 6 | Telemetry recording and deterministic safety evaluation | Complete (2026-12-17) |
 | 7 | Telemetry storage and fault campaigns | Complete (2026-12-17) |
-| 8 | Blind ML diagnosis | Not started |
+| 8 | Blind ML diagnosis | In progress: part A complete (2026-12-21) |
 | 9 | Counterfactual validation | Not started |
 | 10 | Scenario minimization | Not started |
 | 11 | Regression test generation | Not started |
@@ -337,13 +337,58 @@ Not done in this phase, by design:
   producer yet (Phases 8 and 9);
 - the `TelemetryRecorder` protocol still has no implementation.
 
-## Phase 8: Blind ML diagnosis
+## Phase 8: Blind ML diagnosis (in progress)
 
-Requirements: FR-07, NFR-02. New dependencies: `scikit-learn`.
+Requirements: FR-07, NFR-02. Delivered in two parts (ADR-040).
 
-- Feature extraction from public telemetry and failure signatures.
-- Anomaly detection, clustering of failures and classification of candidate mechanisms.
-- Offline evaluation against ground truth on held-out runs.
+### Part A: exploratory analysis and feature engineering (complete, 2026-12-21)
+
+New dependencies: `pandas` and `scikit-learn` (runtime); `pandas-stubs`, `nbformat`,
+`nbclient` and `ipykernel` (development) (ADR-038). Details: [features.md](features.md)
+and the generated [feature_catalog.md](feature_catalog.md).
+
+- **Package `autotrace_ai.ml`.**
+  - Run signals from public telemetry, with variable trace lengths, early termination
+    and missing signals handled explicitly.
+  - Anchor events from the scenario script (lead braking or a cut-in) and fixed
+    event-aligned windows with a presence mask (ADR-039).
+  - 33 restricted features from controller-accessible signals, and 12
+    simulator-assisted features from true kinematics (`ml.assisted`, simulation only).
+    Every feature has a unit, a definition, an interpretation, an availability outside
+    simulation and a missing-value rule.
+  - Versioned feature tables (pipeline version 1.0.0, specification hash, content
+    hash, run-ID hash) cached in the store; the restricted table in the public half,
+    the assisted table in the ground-truth half.
+  - Median imputation with missing-value indicators and standard scaling, fitted on
+    development rows only; grouped folds by base scenario.
+- **Exclusions.** Fault IDs, injected fault values, interventions, restoration
+  settings, verdicts and every other label-derived column are never feature inputs.
+  The boundary test covers the blind `ml` modules, including indirect imports, and a
+  test checks that the assisted extraction reads no label or fault-layer column.
+- **CLI.** `autotrace-ai extract-features`.
+- **Notebooks.** `01_dataset_exploration`, `02_failure_distribution` and
+  `03_feature_analysis`, executed, with figures in `docs/figures/eda/`.
+- **Recipe.** `configs/datasets/large_v1.json` (1,998 runs, seed 27182).
+
+Measured on `large_v1`:
+
+- 1,998 runs, 0 simulation failures, 0 invalid; 792 FAIL (39.6%) and 1,206 PASS.
+- Generation: 1,226 s, 193 MB.
+- Feature extraction: restricted 177 s, assisted 242 s; a cached re-read takes about
+  1 s.
+- Pairs where the nominal run passes and the faulty run fails: F01 66 of 304, F02 114
+  of 304, F03 45 of 306.
+- Univariate development AUCs (descriptive, not a model): F01 brake response delay
+  1.000; F03 relative-speed lag 0.943; F02 largest distance-rate residual 0.781.
+
+Checks: 1,023 tests pass locally on Windows; ruff, format and strict mypy are clean.
+Golden scenario hashes and golden run digests are unchanged.
+
+### Part B: diagnosis models (not started)
+
+- Anomaly detection, clustering of failures and classification of candidate mechanisms
+  over the restricted features.
+- Offline evaluation against ground truth on held-out runs (FR-07 AC2, AC3).
 
 Exit criteria: evaluation metrics are produced by a documented command; the boundary
 check still passes.

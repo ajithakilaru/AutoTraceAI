@@ -14,7 +14,10 @@ in every phase.
   - runs can be stored, and synthetic datasets of paired runs can be generated,
     resumed, validated and summarised (Phase 7).
 
-  No diagnosis exists yet (Phase 8).
+- On 2026-12-21 interpretable features can also be extracted from stored runs, in a
+  restricted set (controller-accessible signals) and a simulator-assisted set, and the
+  1,998-run `large_v1` dataset has been analysed (Phase 8, part A). No diagnosis model
+  exists yet (Phase 8, part B).
 - The three original example scenarios complete nominally with the v1_clean tuning; a
   constant-speed ego collides in all three. Every sample fault configuration has been run.
   Collisions occur with F01 1.5 s, F02 +8 m and F03 2.0 s in specific scenarios. One
@@ -206,8 +209,37 @@ Details in [datasets.md](datasets.md).
 - Training and evaluation data come from the same simulator and the same fault
   generators. Reported accuracy is therefore an upper bound on what could be expected elsewhere.
 - The diagnosis is blind to fault labels, but the developer who designs the features
-  knows which fault families exist. That knowledge can leak into feature design. Phase 8
-  will document which features were chosen and why.
+  knows which fault families exist. That knowledge leaks into feature design: several
+  restricted features (the relative-speed lag, the brake command residual and the
+  distance-rate residual) were chosen because each fault mechanism should disturb them.
+  Every feature and its rationale is listed in [feature_catalog.md](feature_catalog.md).
+  A diagnosis that uses them is blind to labels, not to the designer's knowledge of the
+  fault families.
+- Ideal actuation: HighwayEnv applies the commanded acceleration directly, so in runs
+  without a braking delay the measured acceleration equals the previous command up to
+  floating-point rounding. A braking delay is therefore perfectly separable on
+  `large_v1` (univariate development AUC 1.000). On a vehicle, actuator lag and noise
+  would make it much harder to see.
+- Clean signals: apart from the injected faults there is no sensor noise, dropout or
+  latency, so the residual features are near zero in nominal runs.
+- Noisy labels near the threshold: all 69 nominal emergency-braking failures in
+  `large_v1` have a minimum TTC between 1.375 and 1.499 s, just under the 1.5 s
+  requirement, which equals the controller's AEB trigger. PASS and FAIL there are
+  nearly arbitrary.
+- Undiagnosable failures: in 72 `large_v1` cut-in runs (24 variants, all three runs of
+  each) the sensor never detects the vehicle that collides with the ego. No
+  controller-accessible feature can explain those failures.
+- Scenario type predicts the fault for stop-and-go: stop-and-go runs fail only with a
+  distance bias, so a model can learn the fault from the scenario type alone. 63% of
+  nominal cut-in runs fail, so cut-in failures say little about faults.
+- The observation carries no lead identifier. A lead change in a cut-in looks like a
+  jump in the measured distance, and the distance-rate residuals cannot tell the two
+  apart.
+- The event windows are anchored on the scripted event time of the scenario, which a
+  vehicle on the road would not know. The catalog marks the event-aligned features as
+  available on a proving ground only, for this reason.
+- The univariate AUCs and correlations in [features.md](features.md) are descriptive
+  statistics on the development partition, not results of a trained model.
 - The public failure signature states when a requirement was first violated. That time
   is computed from true kinematics, so a small amount of truth-derived information
   reaches the diagnosis by design. True distances and speeds do not.

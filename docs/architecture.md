@@ -58,12 +58,13 @@ from the ego's own measurements.
 | `control` | Simulation-only ACC/AEB controller: control laws, states, arbitration, limits. Blind. | 4 (done) |
 | `scenarios` | Scenario builders, background traffic, feasibility checks, parameter spaces with Latin hypercube and constrained random sampling. Public, blind. | 5, 7 (done) |
 | `faults` | Synthetic fault mechanisms, delay buffers, the fault injector, single and paired experiment runs. Execution layer. | 5 (done) |
-| `cli` | `autotrace-ai simulate`, `compare`, `evaluate`, `generate-dataset` and `dataset-summary`. | 3–7 (done) |
+| `cli` | `autotrace-ai simulate`, `compare`, `evaluate`, `generate-dataset`, `dataset-summary` and `extract-features`. | 3–8 (done) |
 | `telemetry` | Telemetry table from a run's records, consistency checks, run metadata, trace plots. Execution side. | 6 (done) |
 | `safety` | Deterministic safety oracle: geometry, metrics, requirements, verdict, failure signatures, report formatting. Reads true kinematics, never fault labels. | 6 (done) |
 | `storage` | The experiment store: `public` (DuckDB catalog, Parquet telemetry; blind-readable) and `private` (labels, true kinematics, evaluations, plans). | 7 (done) |
-| `datasets` | Dataset plans (sampling, variants, faults, pairs, run keys), grouped partitions, incremental generation with resume, validation and summary statistics. Execution layer. | 7 (done) |
-| `diagnosis` | Features and ML models over public data; ranked hypotheses. | 8 |
+| `datasets` | Dataset plans (sampling, variants, faults, pairs, run keys), grouped partitions, incremental generation with resume, validation and summary statistics. `datasets.analysis` joins runs with their labels and evaluations for the exploratory notebooks. Execution layer. | 7, 8 (done) |
+| `ml` | Feature engineering ([features.md](features.md)): run signals, event-aligned windows, the restricted feature set from public telemetry, versioned feature tables, development-only imputation and scaling, grouped folds, the generated feature catalog. Blind, except `ml.assisted`, which computes the simulator-assisted set from true kinematics and never reads labels. | 8 part A (done) |
+| `diagnosis` | ML models over the restricted features; ranked hypotheses. | 8 part B |
 | `counterfactual` | Single-factor counterfactuals; deterministic verdict rule. | 9 |
 | `minimization` | Reduce a failing scenario to a minimal reproducer. | 10 |
 | `regression` | Emit a pytest test and scenario file. | 11 |
@@ -236,8 +237,14 @@ sizes are in [datasets.md](datasets.md).
 - `ground_truth` depends on `schemas` and `hashing`. The reverse is forbidden.
 - `schemas`, `scenarios`, `interfaces.blind`, `simulation.controllers`, `control`,
   the public half of `storage` (`public`, `catalog`, `columns`, `layout`, `parquet`),
-  `diagnosis`, `counterfactual`, `minimization`, `regression`, `agents` and `dashboard`
-  must not import `ground_truth` or `faults`.
+  `ml` (all modules except `ml.assisted`), `diagnosis`, `counterfactual`,
+  `minimization`, `regression`, `agents` and `dashboard` must not import `ground_truth`
+  or `faults`. The blind `ml` modules also must not import, even indirectly,
+  `ml.assisted`, `storage.private`, `safety`, `telemetry`, `datasets` or `cli`.
+- `ml.assisted` reads true kinematics through `storage.private` and the safety metrics,
+  like `safety`, and never opens labels or the fault-layer signals (ideal distance,
+  ideal relative velocity, applied acceleration). Its features are not diagnosis
+  inputs.
 - Fault labels (`ground_truth.faults`, `faults`, or the `ground_truth` package root,
   which re-exports them) are imported only by `ground_truth`, `faults`,
   `interfaces.execution`, `storage.private`, `datasets`, `cli` and `data_dictionary`. The future benchmark evaluator

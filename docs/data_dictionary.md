@@ -540,6 +540,41 @@ A re-run of a scenario with named components restored, requested by an investiga
 | `counterfactual_run_id` | string or null | - | - | `null` | The resulting run. Null until it has been executed. |
 | `created_at_utc` | AwareDatetime | - | - | required | When the experiment was requested. |
 
+### FeatureConfig
+
+Settings of the feature extraction. Part of the feature specification hash.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `safety` | SafetyEvaluationConfig | - | - | `{"schema_version": 1, "name": "eval_v1", "lateral_overlap_margin_m": 0.0, "ttc_min_closing_speed_mps": 0.1, "critical_ttc_s": 1.5, "headway_min_speed_mps": 1.0, "brake_stimulus_deceleration_mps2": 2.0, "brake_response_deceleration_mps2": 0.5}` | Oracle settings whose time-to-collision, headway and critical-TTC definitions the safety-surrogate features reuse. |
+| `brake_threshold_mps2` | float | m/s² | > 0, ≤ 12 | `1.0` | A command or measured deceleration at least this strong, as a magnitude, counts as braking. |
+| `moving_speed_mps` | float | m/s | ≥ 0, ≤ 10 | `0.5` | The command residual is evaluated only while the ego is at least this fast, because a standing vehicle cannot follow a braking command. |
+| `max_lag_s` | float | s | > 0, ≤ 10 | `2.5` | Longest lag searched when estimating the relative-speed lag. |
+| `min_lag_pairs` | int | - | ≥ 5, ≤ 1000 | `20` | Fewest aligned sample pairs the lag estimate needs at every lag. |
+| `min_rate_std_mps` | float | m/s | ≥ 0, ≤ 10 | `0.2` | The lag is not estimated if the distance rate varies less than this (standard deviation): without dynamics any lag fits. |
+| `window_before_s` | float | s | ≥ 0, ≤ 20 | `2.0` | Event window length before the anchor. |
+| `window_after_s` | float | s | > 0, ≤ 30 | `6.0` | Event window length after the anchor. |
+
+### FeatureTableManifest
+
+How a stored feature table was produced.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `dataset` | string | - | length ≥ 1, length ≤ 64 | required | Dataset the table covers. |
+| `feature_set` | FeatureSet | - | - | required | Feature set of the table. |
+| `pipeline_version` | string | - | - | required | FEATURE_PIPELINE_VERSION that produced it. |
+| `spec_hash` | string | - | - | required | SHA-256 of the pipeline version, the set's feature specifications and the extraction settings. |
+| `config` | FeatureConfig | - | - | required | Extraction settings. |
+| `feature_names` | list of string | - | - | required | Feature columns, in order. |
+| `run_count` | int | - | ≥ 0 | required | Rows of the table. |
+| `skipped_run_ids` | list of string | - | - | `[]` | Runs of the dataset without telemetry (failed simulations). |
+| `run_ids_hash` | string | - | - | required | SHA-256 of the sorted run identifiers in the table. |
+| `content_hash` | string | - | - | required | SHA-256 of the table's values, as CSV text. |
+| `software_versions` | map of string to string | - | - | required | autotrace-ai and library versions that produced the table. |
+
 ## Private ground-truth schemas
 
 Never readable by blind diagnosis. See the visibility table above.
@@ -909,3 +944,15 @@ Values: `nominal`, `faulty`, `restored`
 Execution state of a planned run.
 
 Values: `pending`, `completed`, `failed`
+
+### FeatureSet
+
+Which data a feature may be computed from.
+
+Values: `restricted`, `assisted`
+
+### Availability
+
+Where a feature could be computed outside this simulator.
+
+Values: `on_vehicle`, `scripted_scenario`, `simulation_only`

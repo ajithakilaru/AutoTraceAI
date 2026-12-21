@@ -26,6 +26,9 @@ uv run python examples/safety_metrics_report.py   # measured metrics report (doc
 uv run python -m tests.golden_runs   # regenerate golden run digests (deliberately only)
 uv run autotrace-ai generate-dataset configs/datasets/initial_v1.json   # ~100-run dataset into data/store (resumable)
 uv run autotrace-ai dataset-summary --validate --deep   # counts, distributions, runtime, integrity
+uv run autotrace-ai extract-features --dataset large_v1 --assisted   # versioned feature tables (cached)
+uv run python -m autotrace_ai.ml.catalog   # regenerate docs/feature_catalog.md
+uv run python notebooks/run_notebooks.py   # re-execute the exploratory notebooks in place
 uv add <pkg>               # add a runtime dependency
 uv add --dev <pkg>         # add a development dependency
 ```
@@ -49,7 +52,16 @@ never hard-code path separators.
   (`catalog`, `columns`, `layout`, `parquet`) are blind-readable; `private.py` holds
   labels, true kinematics, evaluations and plans. `src/autotrace_ai/datasets/`: dataset
   plans, partitions, resumable generation, validation and summaries (execution layer).
-  Schema and protocol: `docs/datasets.md`.
+  Schema and protocol: `docs/datasets.md`. `datasets/analysis.py` joins runs with
+  labels for the exploratory notebooks.
+- `src/autotrace_ai/ml/`: feature engineering (`docs/features.md`). Blind, except
+  `ml/assisted.py`, which computes simulator-assisted features from true kinematics and
+  must never read labels or fault-layer signals. Changing a feature definition changes
+  the specification hash; change `FEATURE_PIPELINE_VERSION` and regenerate
+  `docs/feature_catalog.md` with it.
+- `notebooks/`: executed exploratory notebooks, built on `src/autotrace_ai/ml/`; keep
+  reusable code in the package, not in notebooks. Figures go to `docs/figures/eda/`.
+  Notebook outputs must contain no local paths or user names.
 - `src/autotrace_ai/telemetry/`: the telemetry table built from a run's records, run
   metadata and trace plots. `src/autotrace_ai/safety/`: the deterministic safety oracle
   (geometry, metrics, requirements, verdict, failure signatures). Both read true
@@ -106,7 +118,8 @@ never hard-code path separators.
   algorithms. Ground truth is used only to score a diagnosis after it has been made.
 - Code in `schemas`, `scenarios`, `interfaces/blind.py`, `simulation/controllers.py`,
   `control`, the public store (`storage/public.py`, `catalog.py`, `columns.py`,
-  `layout.py`, `parquet.py`), `diagnosis`, `counterfactual`, `minimization`,
+  `layout.py`, `parquet.py`), `ml` (except `ml/assisted.py`), `diagnosis`,
+  `counterfactual`, `minimization`,
   `regression`, `agents` and `dashboard` must not import `autotrace_ai.ground_truth` or
   `autotrace_ai.faults`, and must use absolute imports. Only the execution layer
   (`ground_truth`, `faults`, `interfaces/execution.py`, `storage/private.py`,

@@ -14,6 +14,17 @@ from tests.conftest import REPO_ROOT
 
 PACKAGE_DIR = REPO_ROOT / "src" / "autotrace_ai"
 
+BLIND_ML_MODULES = [
+    "ml/__init__.py",
+    "ml/signals.py",
+    "ml/events.py",
+    "ml/features.py",
+    "ml/pipeline.py",
+    "ml/preprocessing.py",
+    "ml/catalog.py",
+]
+"""Every ml module except assisted.py, which reads true kinematics."""
+
 BLIND_PATHS = [
     "schemas",
     "scenarios",
@@ -32,6 +43,8 @@ BLIND_PATHS = [
     "storage/columns.py",
     "storage/layout.py",
     "storage/parquet.py",
+    # Feature engineering for blind diagnosis; ml/assisted.py is deliberately not here.
+    *BLIND_ML_MODULES,
 ]
 FORBIDDEN_PREFIXES = ("autotrace_ai.ground_truth", "autotrace_ai.faults")
 
@@ -86,7 +99,8 @@ def test_blind_code_does_not_import_ground_truth(relative: str) -> None:
 def test_importing_public_code_does_not_load_ground_truth() -> None:
     code = (
         "import sys, autotrace_ai.schemas, autotrace_ai.scenarios, autotrace_ai.control, "
-        "autotrace_ai.interfaces.blind, autotrace_ai.storage.public; "
+        "autotrace_ai.interfaces.blind, autotrace_ai.storage.public, autotrace_ai.ml, "
+        "autotrace_ai.ml.pipeline, autotrace_ai.ml.preprocessing, autotrace_ai.ml.catalog; "
         "sys.exit(any(m.startswith(('autotrace_ai.ground_truth', 'autotrace_ai.faults')) "
         "for m in sys.modules))"
     )
@@ -191,3 +205,57 @@ def test_importing_the_safety_oracle_does_not_load_fault_injection() -> None:
     )
     completed = subprocess.run([sys.executable, "-c", code], check=False)
     assert completed.returncode == 0
+
+
+# Blind ml modules must not reach true kinematics indirectly either: the oracle, the
+# private store, dataset analysis and the assisted features all read ground truth.
+INDIRECT_GROUND_TRUTH = (
+    "autotrace_ai.ml.assisted",
+    "autotrace_ai.storage.private",
+    "autotrace_ai.safety",
+    "autotrace_ai.telemetry",
+    "autotrace_ai.datasets",
+    "autotrace_ai.cli",
+)
+
+
+@pytest.mark.parametrize("relative", BLIND_ML_MODULES)
+def test_blind_ml_modules_reach_no_ground_truth_indirectly(relative: str) -> None:
+    for module, _ in _imported_modules(PACKAGE_DIR / relative):
+        assert not module.startswith(INDIRECT_GROUND_TRUTH), f"{relative} imports {module}"
+
+
+def test_importing_blind_ml_loads_no_true_kinematics() -> None:
+    code = (
+        "import sys, autotrace_ai.ml.pipeline, autotrace_ai.ml.preprocessing; "
+        "sys.exit(any(m.startswith(('autotrace_ai.ground_truth', 'autotrace_ai.safety', "
+        "'autotrace_ai.storage.private', 'autotrace_ai.ml.assisted')) for m in sys.modules))"
+    )
+    completed = subprocess.run([sys.executable, "-c", code], check=False)
+    assert completed.returncode == 0
+
+
+# Not even the assisted module may open the ground-truth catalog (labels, evaluations,
+# plans) or the signal and vehicle traces; it reads the telemetry table only.
+GROUND_TRUTH_ACCESS = (
+    "GroundTruthStore",
+    "private_catalog",
+    "ground_truth.duckdb",
+    "StoreLayout.signals",
+    "StoreLayout.trace",
+    "load_label",
+    "ideal_distance_m",
+    "applied_acceleration_mps2",
+)
+
+
+def test_ml_modules_never_open_labels_or_fault_layer_signals() -> None:
+    assisted = PACKAGE_DIR / "ml" / "assisted.py"
+    for path in sorted((PACKAGE_DIR / "ml").rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        if path == assisted:
+            # The exclusion list names the fault-layer columns once, in a constant.
+            start = text.index("EXCLUDED_COLUMNS: Final")
+            text = text[:start] + text[text.index(")\n", start) :]
+        for word in GROUND_TRUTH_ACCESS:
+            assert word not in text, f"{path.name} mentions {word}"

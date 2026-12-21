@@ -17,6 +17,8 @@ Commands:
   interrupted one stopped and never simulates a stored run again.
 * ``dataset-summary``: print the counts, fault and verdict distributions, partitions,
   runtime and storage of a stored dataset, and optionally validate it.
+* ``extract-features``: compute, or re-use, the versioned feature tables of a stored
+  dataset: restricted (public data only) and optionally simulator-assisted features.
 
 ``compare``, ``evaluate``, ``generate-dataset`` and ``dataset-summary`` are operator
 tools of the execution layer: they read fault configurations and print true values or
@@ -37,6 +39,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from numpy.typing import NDArray
 from pydantic import ValidationError
 
@@ -61,6 +64,9 @@ from autotrace_ai.ground_truth.faults import ExperimentSpec, FaultConfig, FaultT
 from autotrace_ai.ground_truth.reference import WorldState
 from autotrace_ai.hashing import model_hash
 from autotrace_ai.interfaces.blind import DrivingController
+from autotrace_ai.ml.assisted import assisted_feature_table
+from autotrace_ai.ml.features import FeatureSet
+from autotrace_ai.ml.pipeline import FeatureTableManifest, restricted_feature_table, table_path
 from autotrace_ai.safety.evaluator import evaluate_run
 from autotrace_ai.safety.report import format_requirement, metric_lines
 from autotrace_ai.safety.signature import failure_signature
@@ -77,7 +83,7 @@ from autotrace_ai.simulation.observation import IdealLeadObservationProcessor
 from autotrace_ai.simulation.runner import RunOutcome, run_scenario
 from autotrace_ai.storage.layout import StoreLayout
 from autotrace_ai.storage.private import GroundTruthStore, PlanEntry
-from autotrace_ai.storage.public import StoreSettingsError
+from autotrace_ai.storage.public import PublicStore, StoreSettingsError
 from autotrace_ai.telemetry.metadata import experiment_metadata, simulation_result
 
 EXIT_OK = 0
@@ -269,6 +275,30 @@ def _build_parser() -> argparse.ArgumentParser:
         "--deep",
         action="store_true",
         help="with --validate, also re-read every true-state trace and compare its digest",
+    )
+    features_parser = commands.add_parser(
+        "extract-features",
+        help="compute the versioned feature tables of a stored dataset",
+        description="Compute the restricted features (public telemetry only) of a stored "
+        "dataset, and optionally the simulator-assisted features (true kinematics), and "
+        "store them with their manifests. A current table is re-used.",
+    )
+    features_parser.add_argument(
+        "--store",
+        type=Path,
+        default=DEFAULT_STORE,
+        help=f"experiment store directory (default: {DEFAULT_STORE.as_posix()})",
+    )
+    features_parser.add_argument(
+        "--dataset", help="dataset name; may be left out when the store holds one dataset"
+    )
+    features_parser.add_argument(
+        "--assisted",
+        action="store_true",
+        help="also compute the simulator-assisted features (stored in the ground-truth half)",
+    )
+    features_parser.add_argument(
+        "--recompute", action="store_true", help="extract again even if a table is current"
     )
     return parser
 
@@ -800,6 +830,54 @@ def _dataset_summary(args: argparse.Namespace) -> int:
     return EXIT_SIMULATION_FAILED
 
 
+def _print_feature_table(table: pd.DataFrame, manifest: FeatureTableManifest, path: Path) -> None:
+    names = list(manifest.feature_names)
+    missing = table[names].isna().mean()
+    print(f"feature set      : {manifest.feature_set.value} ({len(names)} features)")
+    print(f"pipeline version : {manifest.pipeline_version}, spec hash {manifest.spec_hash[:16]}")
+    print(f"runs             : {manifest.run_count} ({len(manifest.skipped_run_ids)} skipped)")
+    print(f"content hash     : {manifest.content_hash[:16]}")
+    print(f"file             : {path.as_posix()}")
+    partly = missing[missing > 0].sort_values(ascending=False)
+    print(f"missing values   : {len(partly)} of {len(names)} features have NaN")
+    for name, share in partly.items():
+        print(f"  {name:<42}: {share:6.1%}")
+
+
+def _extract_features(args: argparse.Namespace) -> int:
+    layout = StoreLayout(args.store)
+    if not layout.public_catalog.is_file():
+        print(f"error: no experiment store at {args.store}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    with PublicStore(args.store, read_only=True) as public:
+        names = public.dataset_names()
+    name = args.dataset
+    if name is None:
+        if len(names) != 1:
+            print(
+                f"error: the store holds {len(names)} datasets ({', '.join(names)}); "
+                "choose one with --dataset",
+                file=sys.stderr,
+            )
+            return EXIT_INVALID_INPUT
+        name = names[0]
+    if name not in names:
+        print(f"error: no dataset {name!r} in {args.store}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    print(f"dataset          : {name}")
+    started = time.perf_counter()
+    table, manifest = restricted_feature_table(args.store, name, recompute=args.recompute)
+    _print_feature_table(table, manifest, table_path(layout, name, FeatureSet.RESTRICTED))
+    if args.assisted:
+        if not layout.private_dir.is_dir():
+            print("error: the store has no ground-truth half", file=sys.stderr)
+            return EXIT_INVALID_INPUT
+        table, manifest = assisted_feature_table(args.store, name, recompute=args.recompute)
+        _print_feature_table(table, manifest, table_path(layout, name, FeatureSet.ASSISTED))
+    print(f"time             : {time.perf_counter() - started:.1f} s")
+    return EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line and return the exit code."""
     args = _build_parser().parse_args(argv)
@@ -813,6 +891,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _generate_dataset(args)
     if args.command == "dataset-summary":
         return _dataset_summary(args)
+    if args.command == "extract-features":
+        return _extract_features(args)
     return EXIT_INVALID_INPUT  # pragma: no cover - argparse rejects unknown commands
 
 

@@ -42,6 +42,8 @@ from autotrace_ai.ground_truth import (
     TelemetryTable,
     WorldState,
 )
+from autotrace_ai.ml.features import Availability, FeatureConfig, FeatureSet
+from autotrace_ai.ml.pipeline import FeatureTableManifest
 from autotrace_ai.schemas import (
     BaseScenario,
     Component,
@@ -116,6 +118,8 @@ PUBLIC_MODELS: Final[tuple[type[BaseModel], ...]] = (
     PartitionContents,
     Investigation,
     CounterfactualExperiment,
+    FeatureConfig,
+    FeatureTableManifest,
 )
 
 PRIVATE_MODELS: Final[tuple[type[BaseModel], ...]] = (
@@ -157,6 +161,8 @@ ENUMS: Final[tuple[type[Enum], ...]] = (
     FindingStatus,
     RunRole,
     PlanStatus,
+    FeatureSet,
+    Availability,
 )
 
 _SCALAR_NAMES: Final[dict[type, str]] = {

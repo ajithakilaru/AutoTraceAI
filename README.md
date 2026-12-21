@@ -88,6 +88,15 @@ ground-truth store and is used only to score the diagnosis afterwards.
   generated and validated (33 FAIL, 75 PASS, 0 invalid, 58 s); a small sample store is
   committed in [datasets/sample](datasets/sample). See
   [docs/datasets.md](docs/datasets.md).
+- **Exploratory analysis and feature engineering** over a 1,998-run dataset. Run
+  signals, event-aligned windows around the scenario's braking or cut-in event, and
+  versioned feature tables in two sets: 33 restricted features from
+  controller-accessible signals, the input of blind diagnosis, and 12
+  simulator-assisted features from true kinematics. Fault labels, injected values and
+  restoration settings are excluded and the exclusion is tested; imputation and scaling
+  are fitted on development data only. Three executed notebooks in
+  [notebooks](notebooks) report the findings. See [docs/features.md](docs/features.md)
+  and the [feature catalog](docs/feature_catalog.md). Diagnosis models come next.
 
 ```bash
 uv run autotrace-ai simulate configs/scenarios/emergency_braking.json --plot data/plots/emergency_braking.png
@@ -97,6 +106,7 @@ uv run autotrace-ai evaluate configs/scenarios/cut_in_close.json --plot data/plo
 uv run python examples/safety_metrics_report.py
 uv run autotrace-ai generate-dataset configs/datasets/initial_v1.json
 uv run autotrace-ai dataset-summary --validate --deep
+uv run autotrace-ai extract-features --dataset initial_v1 --assisted
 ```
 
 ![Emergency braking with v1_clean: speed, gap, acceleration and controller state](docs/images/controllers/emergency_braking.png)
@@ -104,6 +114,8 @@ uv run autotrace-ai dataset-summary --validate --deep
 ![Stop-and-go, nominal run against a +8 m distance observation bias](docs/images/faults/F02_stop_and_go.png)
 
 ![Close cut-in judged FAIL without any fault: TTC below 1.5 s from 5.30 s, collision at 6.05 s](docs/images/safety/cut_in_close.png)
+
+![Fail rate by scenario type and fault class in the 1,998-run dataset](docs/figures/eda/fail_rate_heatmap.png)
 
 ```python
 from pathlib import Path
@@ -133,8 +145,9 @@ configs/            project settings, example scenarios, controller tunings, fau
                     safety evaluation settings and dataset recipes
 datasets/sample/    a small committed experiment store (18 runs)
 docs/               requirements, architecture, simulation, controllers, faults, safety
-                    metrics, datasets, roadmap, limitations, decisions
+                    metrics, datasets, features, roadmap, limitations, decisions
 examples/           runnable examples
+notebooks/          executed exploratory notebooks (dataset, failures, features)
 src/autotrace_ai/   the package, one subpackage per responsibility
 tests/              pytest suite
 ```
@@ -149,6 +162,8 @@ tests/              pytest suite
 - [Faults](docs/faults.md): synthetic fault mechanisms, buffers, interventions and observed outcomes
 - [Safety metrics](docs/safety_metrics.md): telemetry signals, metric definitions, verdict rules, thresholds and measured results
 - [Datasets](docs/datasets.md): experiment store schema, dataset generation, partitions, measured results and storage estimates
+- [Features](docs/features.md): feature sets, exclusions, event windows, versioning, dataset findings and data-quality limits
+- [Feature catalog](docs/feature_catalog.md): every feature with unit, interpretation and availability outside simulation
 - [Roadmap](docs/roadmap.md): development phases and their status
 - [Limitations](docs/limitations.md): simulation assumptions and research limits
 - [Decisions](docs/decisions.md): architecture decision records
@@ -156,9 +171,9 @@ tests/              pytest suite
 ## Technology
 
 Python 3.11, uv, Pydantic, HighwayEnv, Gymnasium, NumPy, Pillow, matplotlib, DuckDB,
-Apache Arrow and Parquet, Pytest, Ruff and mypy today. Planned, phase by phase:
-scikit-learn, LangGraph, Streamlit and Plotly, with PyTorch as an optional research
-extension.
+Apache Arrow and Parquet, pandas, scikit-learn, Jupyter notebooks, Pytest, Ruff and
+mypy today. Planned, phase by phase: LangGraph, Streamlit and Plotly, with PyTorch as
+an optional research extension.
 
 ## License
 

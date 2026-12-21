@@ -4,14 +4,16 @@ Each requirement has an identifier, the roadmap phase that delivers it, and acce
 criteria that can be checked by a test or an inspection. Phases are defined in
 [roadmap.md](roadmap.md).
 
-Status on 2026-12-17: these are met:
+Status on 2026-12-21: these are met:
 
 - FR-01, FR-02 (longitudinal part), FR-03, FR-04 and FR-05;
 - FR-06, including the campaigns (AC9, Phase 7);
+- FR-07 AC1 (feature extraction, Phase 8 part A);
 - FR-14 to FR-17;
 - NFR-02, NFR-03, NFR-04, NFR-06, NFR-07 and NFR-08.
 
-NFR-01 is met as far as hashing and the lock file go. Everything else is planned.
+NFR-01 is met as far as hashing and the lock file go. FR-07 AC2 and AC3 wait for the
+diagnosis models of Phase 8 part B. Everything else is planned.
 
 ## Terms
 
@@ -145,7 +147,9 @@ The system shall inject configurable synthetic faults into simulation runs.
 The system shall identify failure patterns from public data using machine learning.
 
 - AC1: Feature extraction reads public data only; a test fails if a diagnosis module
-  imports the fault or ground-truth packages.
+  imports the fault or ground-truth packages. Met by the restricted feature set in
+  `autotrace_ai.ml` and `tests/test_boundary.py`; the simulator-assisted set in
+  `ml.assisted` reads true kinematics, is not a diagnosis input, and never reads labels.
 - AC2: The output is a ranked list of candidate failure mechanisms with scores, each
   labelled as a hypothesis.
 - AC3: Evaluation against ground truth runs as a separate step, on runs held out from
