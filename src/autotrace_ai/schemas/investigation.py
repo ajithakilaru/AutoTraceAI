@@ -70,7 +70,9 @@ class Hypothesis(StrictModel):
         max_length=2,
         description="Suspected components, sorted. Empty for scenario_difficulty.",
     )
-    statement: str = Field(min_length=1, max_length=300, description="The claim in words.")
+    statement: str = Field(
+        min_length=1, max_length=300, description="The claim to test, in words. Not a result."
+    )
     suspicion: float = Field(
         ge=0.0,
         le=1.0,

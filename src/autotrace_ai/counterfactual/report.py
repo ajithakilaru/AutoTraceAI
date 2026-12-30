@@ -159,12 +159,16 @@ def render_report(result: InvestigationResult) -> str:
         "Every run above is a child of the original run. Component repairs keep the scenario, "
         "its initial conditions, traffic script, controller and seed.",
         "",
-        "## Hypotheses and the telemetry behind them",
+        "## Claims tested and the telemetry behind them",
         "",
-        "| Hypothesis | Statement | Suspicion | Indicators (value / threshold) |",
-        "|---|---|---:|---|",
+        "Each claim was stated before it was tested. It is not a conclusion; the status says "
+        "what the runs showed.",
+        "",
+        "| Hypothesis | Claim tested | Status | Suspicion before testing | "
+        "Indicators (value / threshold) |",
+        "|---|---|---|---:|---|",
     ]
-    for hypothesis in result.hypotheses:
+    for hypothesis, finding in zip(result.hypotheses, result.findings, strict=True):
         indicators = "; ".join(
             f"{i.name}: {_number(i.value, i.unit)} / {i.threshold:g} {i.unit}"
             + (" (suspicious)" if i.suspicious else "")
@@ -172,6 +176,7 @@ def render_report(result: InvestigationResult) -> str:
         )
         lines.append(
             f"| {hypothesis.hypothesis_id} | {hypothesis.statement} | "
+            f"{STATUS_LABEL[finding.status]} | "
             f"{hypothesis.suspicion:.2f} | {indicators or '-'} |"
         )
     lines += [

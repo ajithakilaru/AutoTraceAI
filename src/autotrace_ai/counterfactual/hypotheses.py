@@ -104,7 +104,7 @@ def generate_hypotheses(
             hypothesis_id=f"h{number}",
             kind=HypothesisKind.COMPONENT,
             components=(component,),
-            statement=f"A malfunction of {_NAMES[component]} contributed to the failure.",
+            statement=f"A malfunction of {_NAMES[component]} may have contributed to the failure.",
             suspicion=suspicion[component],
             indicators=indicators[component],
         )
@@ -116,7 +116,7 @@ def generate_hypotheses(
                 hypothesis_id=f"h{len(hypotheses) + 1}",
                 kind=HypothesisKind.SCENARIO_DIFFICULTY,
                 components=(),
-                statement="The scenario fails even when every component behaves nominally.",
+                statement="The scenario may fail even when every component behaves nominally.",
                 suspicion=round(1.0 - max(suspicion.values()), 6),
             )
         )
@@ -135,8 +135,8 @@ def pair_hypotheses(singles: tuple[Hypothesis, ...], first_number: int) -> tuple
             hypothesis_id=f"h{number}",
             kind=HypothesisKind.COMPONENT_PAIR,
             components=pair,
-            statement=f"Malfunctions of {_NAMES[pair[0]]} and {_NAMES[pair[1]]} contributed "
-            "jointly: repairing only one of them does not remove the failure.",
+            statement=f"Malfunctions of {_NAMES[pair[0]]} and {_NAMES[pair[1]]} may have "
+            "contributed jointly, so that repairing only one does not remove the failure.",
             suspicion=strength[pair],
         )
         for number, pair in enumerate(pairs, start=first_number)
