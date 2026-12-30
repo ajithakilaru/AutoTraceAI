@@ -72,8 +72,10 @@ class ClusteringAssignment(StrictModel):
     run_id: str = Field(min_length=1, description="Opaque run identifier.")
     cluster_id: int = Field(description="Cluster identifier; -1 denotes HDBSCAN noise.")
     noise: bool = Field(description="Whether the run is unclassified noise.")
-    pca_x: float = Field(description="First PCA coordinate.")
-    pca_y: float = Field(description="Second PCA coordinate.")
+    pca_coordinates: tuple[float, ...] = Field(
+        min_length=2,
+        description="Position in the PCA space the clustering ran in, largest variance first.",
+    )
 
 
 class ClusteringModelMetadata(StrictModel):
@@ -107,7 +109,7 @@ class ClusteringModelMetadata(StrictModel):
 class ClusteringResult(StrictModel):
     """Stored clustering result and model metadata."""
 
-    schema_version: Literal[1] = Field(default=1, description="Schema version.")
+    schema_version: Literal[2] = Field(default=2, description="Schema version.")
     metadata: ClusteringModelMetadata = Field(description="Model metadata.")
     assignments: tuple[ClusteringAssignment, ...] = Field(description="Assignments of failed runs.")
     profiles: tuple[ClusterProfile, ...] = Field(description="Cluster profiles.")

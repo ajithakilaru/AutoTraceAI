@@ -42,6 +42,10 @@ LIBRARIES: Final = ("numpy", "pandas", "scikit-learn", "pyarrow")
 """Libraries whose versions are stored with a clustering result."""
 
 
+class ClusteringError(ValueError):
+    """The failed runs of a dataset cannot be clustered, for example because of too few."""
+
+
 @dataclass(frozen=True)
 class _Prepared:
     table: pd.DataFrame
@@ -80,11 +84,11 @@ def _prepare(
     validation = failed[failed["partition"] == "validation"]
     evaluation = failed[failed["partition"] == "evaluation"]
     if len(dev) < 2:
-        raise ValueError("at least two development failed runs are required")
+        raise ClusteringError("at least two development failed runs are required")
     if len(validation) < 2:
-        raise ValueError("at least two validation failed runs are required")
+        raise ClusteringError("at least two validation failed runs are required")
     if len(evaluation) < 2:
-        raise ValueError("at least two evaluation failed runs are required")
+        raise ClusteringError("at least two evaluation failed runs are required")
     preprocessor = DevelopmentPreprocessor().fit(table)
     return _Prepared(
         table=failed,
@@ -132,7 +136,7 @@ def _select_kmeans(
     )
     dimensions = _pca_candidates(prepared.dev_values, config.pca_components)
     if not dimensions:
-        raise ValueError("no PCA dimension candidate is valid for the development failures")
+        raise ClusteringError("no PCA dimension candidate is valid for the development failures")
     for dimension in dimensions:
         pca = PCA(n_components=dimension, svd_solver="full")
         dev = pca.fit_transform(prepared.dev_values)
@@ -148,7 +152,7 @@ def _select_kmeans(
             if best is None or candidate[:3] > best[:3]:
                 best = candidate
     if best is None:
-        raise ValueError("no valid K-Means parameter candidate")
+        raise ClusteringError("no valid K-Means parameter candidate")
     _, _, _, pca, dev, validation = best
     return int(-best[1]), int(-best[2]), pca, dev, validation
 
@@ -172,7 +176,7 @@ def _select_hdbscan(
     ) = None
     dimensions = _pca_candidates(prepared.dev_values, config.pca_components)
     if not dimensions:
-        raise ValueError("no PCA dimension candidate is valid for the development failures")
+        raise ClusteringError("no PCA dimension candidate is valid for the development failures")
     for dimension in dimensions:
         pca = PCA(n_components=dimension, svd_solver="full")
         dev = pca.fit_transform(prepared.dev_values)
@@ -201,7 +205,7 @@ def _select_hdbscan(
                 if best is None or candidate[:4] > best[:4]:
                     best = candidate
     if best is None:
-        raise ValueError("no valid HDBSCAN parameter candidate")
+        raise ClusteringError("no valid HDBSCAN parameter candidate")
     _, _, _, _, min_samples, pca, dev, validation = best
     return (
         int(-best[1]),
@@ -330,8 +334,7 @@ def _result(
             run_id=run_id,
             cluster_id=int(cluster_id),
             noise=bool(cluster_id == -1),
-            pca_x=float(pca_values[index, 0]),
-            pca_y=float(pca_values[index, 1]),
+            pca_coordinates=tuple(float(value) for value in pca_values[index]),
         )
         for index, (run_id, cluster_id) in enumerate(zip(run_ids, labels, strict=True))
     )
@@ -362,7 +365,12 @@ def cluster_dataset(
     table: pd.DataFrame,
     config: ClusteringConfig | None = None,
 ) -> ClusteringResult:
-    """Cluster failed runs and return assignments, profiles and model metadata."""
+    """Cluster failed runs and return assignments, profiles and model metadata.
+
+    Raises:
+        ClusteringError: If a partition has too few failed runs, or no parameter candidate
+            gives at least two clusters.
+    """
     config = config or ClusteringConfig()
     prepared = _prepare(root, dataset, table)
     if method is ClusteringMethod.KMEANS:

@@ -1,5 +1,6 @@
 """Tests for unsupervised failure clustering and its benchmark evaluator."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -9,9 +10,11 @@ import pytest
 from autotrace_ai.benchmarks.clustering import (
     AutoencoderRun,
     ClusteringBenchmark,
+    OutdatedBenchmarkError,
     ScopeMetrics,
     _metrics,
     _purity,
+    load_benchmark_json,
     render_autoencoder_report,
     render_report,
 )
@@ -134,7 +137,9 @@ def test_clustering_result_round_trip(tmp_path: Path) -> None:
             software_versions=software_versions(),
         ),
         assignments=(
-            ClusteringAssignment(run_id="r1", cluster_id=0, noise=False, pca_x=1.0, pca_y=2.0),
+            ClusteringAssignment(
+                run_id="r1", cluster_id=0, noise=False, pca_coordinates=(1.0, 2.0)
+            ),
         ),
         profiles=(
             ClusterProfile(
@@ -166,6 +171,8 @@ def test_report_documents_transductive_hdbscan_and_noise() -> None:
         selected_parameters={"pca_components": 2, "min_cluster_size": 3},
         explained_variance_ratio=(0.9, 0.1),
         software_versions={"scikit-learn": "1.9.1"},
+        random_seed=0,
+        config_hash="abc",
         scopes=(
             ScopeMetrics(
                 scope="all_evaluation_failures",
@@ -182,7 +189,7 @@ def test_report_documents_transductive_hdbscan_and_noise() -> None:
             ),
         ),
     )
-    report = render_report((benchmark,))
+    report = render_report((benchmark,), command="the command")
     assert "transductive" in report
     assert "not a correctness error" in report
 
@@ -209,6 +216,8 @@ def _benchmark(fault_ari: float) -> ClusteringBenchmark:
         selected_parameters={},
         explained_variance_ratio=(1.0,),
         software_versions={},
+        random_seed=0,
+        config_hash="abc",
         scopes=(scope,),
     )
 
@@ -235,3 +244,36 @@ def test_autoencoder_report_draws_its_conclusion_from_every_seed(
     assert f"0.200 (0.100 to 0.300) is {expected}" in findings
     for text in ("the command", "Training seeds: 0, 1", "`abc`", "| 20 | 0.200 | 0.600 |"):
         assert text in report
+
+
+def _model(
+    feature_set: ClusteringFeatureSet, silhouette: float, fault_ari: float, scenario_ari: float
+) -> ClusteringBenchmark:
+    base = _benchmark(fault_ari)
+    scope = replace(base.scopes[0], silhouette=silhouette, scenario_ari=scenario_ari)
+    return replace(base, feature_set=feature_set, scopes=(scope,))
+
+
+def test_report_findings_follow_the_values() -> None:
+    restricted, assisted = ClusteringFeatureSet.RESTRICTED, ClusteringFeatureSet.ASSISTED
+    one = render_report(
+        (_model(restricted, 0.7, 0.2, 0.4), _model(assisted, 0.3, 0.6, 0.1)), command="c"
+    )
+    other = render_report(
+        (_model(restricted, 0.3, 0.6, 0.1), _model(assisted, 0.7, 0.01, 0.02)), command="c"
+    )
+    assert "silhouette higher (0.700 versus 0.300), fault ARI lower (0.200 versus 0.600)" in one
+    assert "silhouette lower (0.300 versus 0.700), fault ARI higher (0.600 versus 0.010)" in other
+    assert "scenario family more than the fault (0.400 versus 0.200)" in one
+    assert "fault at least as much as the scenario (0.100 versus 0.600)" in other
+    assert "near chance level (0.020 versus 0.010)" in other
+    alone = render_report((_model(restricted, 0.7, 0.2, 0.4),), command="c")
+    assert "assisted" not in alone[alone.index("## Findings") :]
+    assert "Seed 0, configuration hash `abc`" in alone
+
+
+def test_an_outdated_benchmark_file_is_named(tmp_path: Path) -> None:
+    path = tmp_path / "old.benchmark.json"
+    path.write_text('{"dataset": "toy"}', encoding="utf-8")
+    with pytest.raises(OutdatedBenchmarkError, match=r"old\.benchmark\.json.*scopes"):
+        load_benchmark_json(path)

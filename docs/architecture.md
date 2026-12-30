@@ -1,16 +1,19 @@
 # Architecture
 
-This document describes the target architecture. On 2026-12-17 these exist:
+This document describes the target architecture. On 2026-12-30 these exist:
 
 - the configuration module, the domain schemas and the interfaces;
 - the HighwayEnv simulation backend (see [simulation.md](simulation.md));
 - the ACC/AEB controller (see [controllers.md](controllers.md));
 - scenario builders, fault injection and paired runs (see [faults.md](faults.md));
 - the telemetry table, the deterministic safety oracle and failure signatures (see
-  [safety_metrics.md](safety_metrics.md)).
+  [safety_metrics.md](safety_metrics.md));
+- the experiment store and dataset generation (see [datasets.md](datasets.md));
+- feature engineering (see [features.md](features.md)), failure clustering with its
+  benchmark, and the optional telemetry autoencoder.
 
-Storage and the `TelemetryRecorder` interface have no implementation yet;
-[roadmap.md](roadmap.md) fills them in phase by phase. Field-level detail is in the
+The `TelemetryRecorder` interface has no implementation: the run loop records telemetry
+itself. [roadmap.md](roadmap.md) lists the phases that are still open. Field-level detail is in the
 [data dictionary](data_dictionary.md).
 
 ## Principles

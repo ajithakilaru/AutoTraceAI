@@ -598,8 +598,7 @@ One failed run's clustering assignment.
 | `run_id` | string | - | length ≥ 1 | required | Opaque run identifier. |
 | `cluster_id` | int | - | - | required | Cluster identifier; -1 denotes HDBSCAN noise. |
 | `noise` | bool | - | - | required | Whether the run is unclassified noise. |
-| `pca_x` | float | - | - | required | First PCA coordinate. |
-| `pca_y` | float | - | - | required | Second PCA coordinate. |
+| `pca_coordinates` | list of float | - | length ≥ 2 | required | Position in the PCA space the clustering ran in, largest variance first. |
 
 ### ClusteringModelMetadata
 
@@ -625,7 +624,7 @@ Stored clustering result and model metadata.
 
 | Field | Type | Unit | Constraints | Default | Description |
 |---|---|---|---|---|---|
-| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `schema_version` | 2 | - | - | `2` | Schema version. |
 | `metadata` | ClusteringModelMetadata | - | - | required | Model metadata. |
 | `assignments` | list of ClusteringAssignment | - | - | required | Assignments of failed runs. |
 | `profiles` | list of ClusterProfile | - | - | required | Cluster profiles. |

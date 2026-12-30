@@ -957,3 +957,29 @@ reached the limit of 300 epochs, with nearly flat validation loss. Agreement of 
 clusters with the fault labels stays near chance (mean ARI 0.022 to 0.045), while
 agreement with the scenario family is high (0.483 to 0.635): describing the motion well
 is not the same as isolating a fault. Version 1 checkpoints are rejected.
+
+## ADR-044: Failure clustering and its benchmark
+
+Date: 2026-12-30. Status: Accepted. Records decisions taken on 2026-12-22 and a
+correction of the report.
+
+Context: Phase 8 part B starts with unsupervised structure in failed runs, before any
+diagnosis model. The blind side may fit and select models but must not see fault labels.
+
+Decision:
+
+- `ml.clustering` is blind. It clusters failed runs with K-Means and HDBSCAN after
+  development-fitted imputation, scaling and PCA. PCA size and cluster parameters are
+  selected on development and validation failures by silhouette, for HDBSCAN minus a
+  quarter of the noise rate.
+- `benchmarks.clustering` alone reads fault labels, after fitting. Scenario agreement is
+  always reported next to fault agreement.
+- Silhouette is computed in the PCA space the model clustered in. The first report used
+  only the first two dimensions, which gave 0.374 instead of 0.644 for assisted HDBSCAN.
+  Assignments therefore store every coordinate (result schema version 2).
+- Findings in the report are derived from the values. The first version contained fixed
+  sentences that would have been wrong for other data.
+
+Consequences: HDBSCAN is transductive, so its held-out assignments are not predictions.
+Results stored in the older format must be regenerated with `autotrace-ai cluster`; the
+`autoencoder` command says so before it trains.

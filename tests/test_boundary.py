@@ -77,8 +77,7 @@ UNIT_GIVEN_BY_KEY = {"parameters"}
 # Clustering outputs that are not physical quantities, or whose keys are feature names
 # that carry the unit. Listed per model so that no other field is exempt by accident.
 NOT_A_QUANTITY = {
-    ("ClusteringAssignment", "pca_x"),
-    ("ClusteringAssignment", "pca_y"),
+    ("ClusteringAssignment", "pca_coordinates"),
     ("ClusteringModelMetadata", "selected_parameters"),
     ("ClusteringModelMetadata", "explained_variance_ratio"),
     ("ClusterProfile", "feature_mean"),

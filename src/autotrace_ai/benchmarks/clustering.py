@@ -7,7 +7,7 @@ not as a correctness error.
 """
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from statistics import fmean
 from typing import Final
@@ -21,6 +21,7 @@ from sklearn.metrics import (
 )
 
 from autotrace_ai.ground_truth.faults import FaultType
+from autotrace_ai.hashing import model_hash
 from autotrace_ai.schemas.clustering import (
     ClusteringFeatureSet,
     ClusteringMethod,
@@ -46,6 +47,9 @@ _METRIC_NAMES: Final = (
     "scenario_nmi",
     "cluster_stability",
 )
+
+CHANCE_LEVEL_ARI: Final = 0.05
+"""Reports call an adjusted Rand index below this near chance level (a wording choice)."""
 
 _COMPARED_METRICS: Final = ("noise_rate", "fault_ari", "fault_nmi", "scenario_ari", "scenario_nmi")
 
@@ -78,6 +82,8 @@ class ClusteringBenchmark:
     selected_parameters: dict[str, int | float | str | None]
     explained_variance_ratio: tuple[float, ...]
     software_versions: dict[str, str]
+    random_seed: int
+    config_hash: str
     scopes: tuple[ScopeMetrics, ...]
 
 
@@ -164,7 +170,7 @@ def benchmark_clustering(root: Path, dataset: str, result: ClusteringResult) -> 
     ]
     run_ids = tuple(assignment.run_id for assignment in assignments)
     labels = np.array([assignment.cluster_id for assignment in assignments], dtype=np.int64)
-    values = np.array([[assignment.pca_x, assignment.pca_y] for assignment in assignments])
+    values = np.array([assignment.pca_coordinates for assignment in assignments])
     with PublicStore(root, read_only=True) as public:
         scenario_labels = np.array([public.run_row(run_id)["scenario_type"] for run_id in run_ids])
     with GroundTruthStore(root, read_only=True) as private:
@@ -211,6 +217,8 @@ def benchmark_clustering(root: Path, dataset: str, result: ClusteringResult) -> 
         selected_parameters=result.metadata.selected_parameters,
         explained_variance_ratio=result.metadata.explained_variance_ratio,
         software_versions=result.metadata.software_versions,
+        random_seed=result.metadata.config.random_seed,
+        config_hash=model_hash(result.metadata.config),
         scopes=tuple(scopes),
     )
 
@@ -288,8 +296,70 @@ def _format(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.3f}"
 
 
-def render_report(benchmarks: tuple[ClusteringBenchmark, ...]) -> str:
-    """Render a reproducible Markdown clustering benchmark report."""
+def _feature_set_findings(
+    feature_set: ClusteringFeatureSet, benchmarks: tuple[ClusteringBenchmark, ...]
+) -> list[str]:
+    """Describe every model of one feature set from its values."""
+    lines: list[str] = []
+    for benchmark in benchmarks:
+        if benchmark.feature_set is not feature_set:
+            continue
+        scope = _all_failures(benchmark)
+        text = (
+            f"- **{feature_set.value} / {benchmark.method.value}:** {scope.run_count} held-out "
+            f"failures, {scope.cluster_count} clusters, noise {_format(scope.noise_rate)}, "
+            f"silhouette {_format(scope.silhouette)}."
+        )
+        if scope.fault_ari is not None and scope.scenario_ari is not None:
+            pair = f"({scope.scenario_ari:.3f} versus {scope.fault_ari:.3f})"
+            if max(scope.fault_ari, scope.scenario_ari) < CHANCE_LEVEL_ARI:
+                text += f" Scenario and fault ARI are both near chance level {pair}."
+            elif scope.scenario_ari > scope.fault_ari:
+                text += f" The clusters follow the scenario family more than the fault {pair}."
+            else:
+                text += f" The clusters follow the fault at least as much as the scenario {pair}."
+        lines.append(text)
+    return lines
+
+
+def _feature_set_comparison(benchmarks: tuple[ClusteringBenchmark, ...]) -> list[str]:
+    """Compare restricted with assisted features, method by method."""
+    by_model = {(b.feature_set, b.method): _all_failures(b) for b in benchmarks}
+    lines: list[str] = []
+    for method in ClusteringMethod:
+        restricted = by_model.get((ClusteringFeatureSet.RESTRICTED, method))
+        assisted = by_model.get((ClusteringFeatureSet.ASSISTED, method))
+        if restricted is None or assisted is None:
+            continue
+        parts: list[str] = []
+        for label, name in (
+            ("silhouette", "silhouette"),
+            ("fault ARI", "fault_ari"),
+            ("scenario ARI", "scenario_ari"),
+        ):
+            left, right = getattr(restricted, name), getattr(assisted, name)
+            if left is None or right is None:
+                continue
+            left, right = round(left, 3), round(right, 3)  # compare what is shown
+            relation = "higher" if left > right else "lower" if left < right else "equal"
+            parts.append(f"{label} {relation} ({left:.3f} versus {right:.3f})")
+        if parts:
+            lines.append(
+                f"- **Restricted versus assisted, {method.value}:** " + ", ".join(parts) + "."
+            )
+    return lines
+
+
+def render_report(benchmarks: tuple[ClusteringBenchmark, ...], *, command: str) -> str:
+    """Render the Markdown clustering benchmark report. Every finding is derived from values.
+
+    Raises:
+        ValueError: If there is no benchmark, or they are of different datasets.
+    """
+    datasets = {benchmark.dataset for benchmark in benchmarks}
+    if len(datasets) != 1:
+        raise ValueError(f"benchmarks of exactly one dataset are required, got {sorted(datasets)}")
+    settings = sorted({(b.random_seed, b.config_hash) for b in benchmarks})
     lines = [
         "# Clustering benchmark",
         "",
@@ -300,11 +370,9 @@ def render_report(benchmarks: tuple[ClusteringBenchmark, ...]) -> str:
         "Cluster appearance does not establish a causal root cause. Noise is an "
         "unclassified HDBSCAN result, not a correctness error.",
         "",
-        f"Dataset: `{benchmarks[0].dataset}`",
-        "",
-        "Command: `uv run autotrace-ai cluster --store data/store --dataset "
-        f"{benchmarks[0].dataset} --feature-set both --method both "
-        "--report benchmarks/clustering_results.md --plots benchmarks/figures`",
+        f"- Dataset: `{datasets.pop()}`",
+        f"- Command: `{command}`",
+        *(f"- Seed {seed}, configuration hash `{value}`" for seed, value in settings),
         "",
         "## Model metadata",
         "",
@@ -330,108 +398,68 @@ def render_report(benchmarks: tuple[ClusteringBenchmark, ...]) -> str:
     ]
     for benchmark in benchmarks:
         for scope in benchmark.scopes:
-            lines.append(
-                "| "
-                + " | ".join(
-                    (
-                        benchmark.feature_set.value,
-                        benchmark.method.value,
-                        scope.scope,
-                        str(scope.run_count),
-                        str(scope.cluster_count),
-                        _format(scope.noise_rate),
-                        _format(scope.silhouette),
-                        _format(scope.fault_ari),
-                        _format(scope.fault_nmi),
-                        _format(scope.fault_purity),
-                        _format(scope.scenario_ari),
-                        _format(scope.scenario_nmi),
-                        _format(scope.cluster_stability),
+            cells = (
+                benchmark.feature_set.value,
+                benchmark.method.value,
+                scope.scope,
+                str(scope.run_count),
+                str(scope.cluster_count),
+                *(
+                    _format(value)
+                    for value in (
+                        scope.noise_rate,
+                        scope.silhouette,
+                        scope.fault_ari,
+                        scope.fault_nmi,
+                        scope.fault_purity,
+                        scope.scenario_ari,
+                        scope.scenario_nmi,
+                        scope.cluster_stability,
                     )
-                )
-                + " |"
+                ),
             )
+            lines.append("| " + " | ".join(cells) + " |")
+    lines += ["", "## Findings", "", "All held-out failures:", ""]
+    for feature_set in ClusteringFeatureSet:
+        lines += _feature_set_findings(feature_set, benchmarks)
+    lines += _feature_set_comparison(benchmarks)
     lines += [
         "",
         "## Interpretation",
         "",
         "- ARI and NMI compare cluster assignments with hidden fault labels and scenario "
-        "families only after clustering. They are descriptive and do not imply causality.",
-        "- Scenario ARI/NMI are shown beside fault ARI/NMI. A larger scenario score "
-        "suggests that scenario families are a stronger source of cluster separation.",
-        "- Silhouette is valid only when at least two non-noise clusters exist.",
-        "- K-Means is fitted on development failures and predicts validation/evaluation "
-        "rows. HDBSCAN is transductive: its held-out evaluation rows are clustered together "
-        "with development and validation rows, so they are not predictive assignments.",
+        "families only after clustering. They are descriptive and do not imply causality. "
+        f"An ARI below {CHANCE_LEVEL_ARI} is called near chance level here.",
+        "- Silhouette is computed on non-noise runs, in the PCA space the model clustered "
+        "in. Models with different PCA dimensions are therefore only roughly comparable. "
+        "It needs at least two non-noise clusters.",
+        "- K-Means is fitted on development failures and predicts the evaluation rows. "
+        "HDBSCAN is transductive: its held-out evaluation rows are clustered together with "
+        "development and validation rows, so they are not predictive assignments.",
         "- A high noise rate means HDBSCAN did not assign those rows; it does not mean "
         "the rows are incorrect.",
         "- Weak or overlapping clusters should be read from low silhouette, low stability "
         "and high noise rather than assigned a mechanism.",
-        "",
-        "## Observed differences",
-        "",
-    ]
-    by_model = {(benchmark.feature_set, benchmark.method): benchmark for benchmark in benchmarks}
-    for feature_set in ClusteringFeatureSet:
-        kmeans = by_model.get((feature_set, ClusteringMethod.KMEANS))
-        hdbscan = by_model.get((feature_set, ClusteringMethod.HDBSCAN))
-        if kmeans is None or hdbscan is None:
-            continue
-        k_scope = next(scope for scope in kmeans.scopes if scope.scope == "all_evaluation_failures")
-        h_scope = next(
-            scope for scope in hdbscan.scopes if scope.scope == "all_evaluation_failures"
-        )
-        lines.append(
-            f"- **{feature_set.value}**: K-Means assigned {k_scope.run_count} failures "
-            f"to {k_scope.cluster_count} clusters (silhouette {_format(k_scope.silhouette)}); "
-            f"HDBSCAN found {h_scope.cluster_count} clusters, noise "
-            f"{_format(h_scope.noise_rate)}, and silhouette {_format(h_scope.silhouette)}."
-        )
-        lines.append(
-            f"  K-Means fault ARI {_format(k_scope.fault_ari)} and scenario ARI "
-            f"{_format(k_scope.scenario_ari)}; HDBSCAN fault ARI "
-            f"{_format(h_scope.fault_ari)} and scenario ARI "
-            f"{_format(h_scope.scenario_ari)}."
-        )
-    restricted = by_model.get((ClusteringFeatureSet.RESTRICTED, ClusteringMethod.HDBSCAN))
-    assisted = by_model.get((ClusteringFeatureSet.ASSISTED, ClusteringMethod.HDBSCAN))
-    if restricted is not None and assisted is not None:
-        r_scope = next(
-            scope for scope in restricted.scopes if scope.scope == "all_evaluation_failures"
-        )
-        a_scope = next(
-            scope for scope in assisted.scopes if scope.scope == "all_evaluation_failures"
-        )
-        lines.append(
-            f"- Restricted HDBSCAN was more compact (silhouette "
-            f"{_format(r_scope.silhouette)}) with less noise "
-            f"{_format(r_scope.noise_rate)} than assisted HDBSCAN "
-            f"(silhouette {_format(a_scope.silhouette)}, noise "
-            f"{_format(a_scope.noise_rate)})."
-        )
-        lines.append(
-            f"  The assisted result was more scenario-aligned "
-            f"(scenario ARI {_format(a_scope.scenario_ari)} versus "
-            f"{_format(r_scope.scenario_ari)}), while the restricted result had a "
-            f"higher fault ARI ({_format(r_scope.fault_ari)} versus "
-            f"{_format(a_scope.fault_ari)}). These are descriptive comparisons."
-        )
-    lines += [
-        "",
-        "- In both feature sets, scenario ARI/NMI were larger than fault ARI/NMI for "
-        "HDBSCAN. This indicates that scenario families were a stronger source of "
-        "separation than injected fault mechanisms in this evaluation.",
-        "- The nominal-failure and fault-related-failure scopes are reported separately "
-        "above. Fault-mechanism metrics for nominal failures are not meaningful because "
-        "they have a single hidden label.",
+        "- Fault metrics are not defined for nominal failures, which share one hidden label.",
         "",
     ]
     return "\n".join(lines)
 
 
+class OutdatedBenchmarkError(ValueError):
+    """A stored benchmark was written in an older format."""
+
+
 def load_benchmark_json(path: Path) -> ClusteringBenchmark:
-    """Load a stored clustering benchmark JSON."""
+    """Load a stored clustering benchmark JSON.
+
+    Raises:
+        OutdatedBenchmarkError: If the file lacks fields of the current format.
+    """
     data = json.loads(path.read_text(encoding="utf-8"))
+    missing = {field.name for field in fields(ClusteringBenchmark)} - set(data)
+    if missing:
+        raise OutdatedBenchmarkError(f"{path} has an older format, without {sorted(missing)}")
     return ClusteringBenchmark(
         dataset=str(data["dataset"]),
         feature_set=ClusteringFeatureSet(str(data["feature_set"])),
@@ -440,6 +468,8 @@ def load_benchmark_json(path: Path) -> ClusteringBenchmark:
         selected_parameters=dict(data["selected_parameters"]),
         explained_variance_ratio=tuple(float(value) for value in data["explained_variance_ratio"]),
         software_versions=dict(data["software_versions"]),
+        random_seed=int(data["random_seed"]),
+        config_hash=str(data["config_hash"]),
         scopes=tuple(ScopeMetrics(**scope) for scope in data["scopes"]),
     )
 
@@ -608,8 +638,8 @@ def write_pca_scatter(result: ClusteringResult, path: Path) -> None:
     for cluster_id in sorted({assignment.cluster_id for assignment in assignments}):
         selected = [a for a in assignments if a.cluster_id == cluster_id]
         axis.scatter(
-            [a.pca_x for a in selected],
-            [a.pca_y for a in selected],
+            [a.pca_coordinates[0] for a in selected],
+            [a.pca_coordinates[1] for a in selected],
             label="noise" if cluster_id == -1 else f"cluster {cluster_id}",
             color="#9aa0a6" if cluster_id == -1 else None,
             alpha=0.85,

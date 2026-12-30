@@ -80,6 +80,7 @@ from autotrace_ai.hashing import model_hash, sha256_hex
 from autotrace_ai.interfaces.blind import DrivingController
 from autotrace_ai.ml.assisted import assisted_feature_table
 from autotrace_ai.ml.clustering import (
+    ClusteringError,
     cluster_dataset,
     write_clustering_result,
 )
@@ -1052,7 +1053,11 @@ def _cluster(args: argparse.Namespace) -> int:
                 table, _ = restricted_feature_table(args.store, name)
             else:
                 table, _ = assisted_feature_table(args.store, name)
-            result = cluster_dataset(args.store, name, feature_set, method, table)
+            try:
+                result = cluster_dataset(args.store, name, feature_set, method, table)
+            except ClusteringError as error:
+                print(f"error: cannot cluster {name}: {error}", file=sys.stderr)
+                return EXIT_INVALID_INPUT
             write_clustering_result(args.store, name, feature_set, method, result)
             benchmark = benchmark_clustering(args.store, name, result)
             write_benchmark(args.store, name, feature_set, method, benchmark)
@@ -1062,7 +1067,11 @@ def _cluster(args: argparse.Namespace) -> int:
             write_cluster_profiles(result, prefix.with_suffix(".profiles.png"))
             write_representative_telemetry(args.store, result, args.plots)
     args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(render_report(tuple(benchmarks)), encoding="utf-8")
+    command = (
+        f"uv run autotrace-ai cluster --dataset {name} --feature-set {args.feature_set} "
+        f"--method {args.method}"
+    )
+    args.report.write_text(render_report(tuple(benchmarks), command=command), encoding="utf-8")
     print(f"report           : {args.report}")
     return EXIT_OK
 
@@ -1071,6 +1080,7 @@ def _autoencoder(args: argparse.Namespace) -> int:
     try:
         from autotrace_ai.benchmarks.clustering import (
             AutoencoderRun,
+            OutdatedBenchmarkError,
             benchmark_path,
             load_benchmark_json,
             render_autoencoder_report,
@@ -1125,6 +1135,21 @@ def _autoencoder(args: argparse.Namespace) -> int:
         if args.method == "both"
         else (ClusteringMethod(args.method),)
     )
+    # Read before training, so that an unusable file is reported at once.
+    engineered = []
+    for feature_set in ClusteringFeatureSet:
+        for method in ClusteringMethod:
+            path = benchmark_path(args.store, name, feature_set, method)
+            if not path.is_file():
+                continue
+            try:
+                engineered.append(load_benchmark_json(path))
+            except OutdatedBenchmarkError as error:
+                print(
+                    f"error: {error}; run `autotrace-ai cluster --dataset {name}` again",
+                    file=sys.stderr,
+                )
+                return EXIT_INVALID_INPUT
     seeds = list(dict.fromkeys(args.seeds))
     runs: list[AutoencoderRun] = []
     config_hashes: dict[str, str] = {}
@@ -1178,7 +1203,11 @@ def _autoencoder(args: argparse.Namespace) -> int:
                     args.plots / f"{kind}.reconstruction.png",
                 )
             for method in methods:
-                result = cluster_dataset(args.store, name, feature_set, method, embeddings)
+                try:
+                    result = cluster_dataset(args.store, name, feature_set, method, embeddings)
+                except ClusteringError as error:
+                    print(f"error: cannot cluster {name}: {error}", file=sys.stderr)
+                    return EXIT_INVALID_INPUT
                 by_method[method][seed] = benchmark_clustering(args.store, name, result)
                 if first:
                     write_embedding_result(args.store, name, input_kind, method, result)
@@ -1200,15 +1229,6 @@ def _autoencoder(args: argparse.Namespace) -> int:
             )
         for method in methods:
             write_embedding_benchmark(args.store, name, kind, method, by_method[method])
-    engineered = []
-    paths = [
-        benchmark_path(args.store, name, feature_set, method)
-        for feature_set in ClusteringFeatureSet
-        for method in ClusteringMethod
-    ]
-    for path in paths:
-        if path.is_file():
-            engineered.append(load_benchmark_json(path))
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(
         render_autoencoder_report(
