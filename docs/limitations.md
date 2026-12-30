@@ -265,8 +265,12 @@ Details in [datasets.md](datasets.md).
 - The optional autoencoder is a 1D convolutional representation learner, not a
   diagnosed failure mechanism. Its latent clusters are descriptive and do not establish
   causality.
-- Training uses development and validation rows only. Held-out evaluation rows are
-  never used for tuning.
+- The weights are fitted on development rows. Validation rows only decide when training
+  stops. Held-out evaluation rows are used for neither.
+- The report covers three training seeds. It does not cover other dataset seeds,
+  partitions, latent sizes or network layouts.
+- A run that ends early is padded with zeros after its last sample, so the latent vector
+  can also reflect how long the run lasted.
 - The default sequence is 81 event-aligned control steps at 0.1 s, with six channels.
   Missing or padded samples are masked from reconstruction loss.
 - Restricted sequences use controller-accessible telemetry. Assisted sequences use

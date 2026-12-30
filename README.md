@@ -117,7 +117,7 @@ uv run autotrace-ai generate-dataset configs/datasets/initial_v1.json
 uv run autotrace-ai dataset-summary --validate --deep
 uv run autotrace-ai extract-features --dataset initial_v1 --assisted
 uv run autotrace-ai cluster --store data/store --dataset large_v1 --feature-set both --method both
-uv run --extra cpu autotrace-ai autoencoder --dataset large_v1 --input both --method both --epochs 30
+uv run --extra cpu autotrace-ai autoencoder --dataset large_v1
 ```
 
 ![Emergency braking with v1_clean: speed, gap, acceleration and controller state](docs/images/controllers/emergency_braking.png)

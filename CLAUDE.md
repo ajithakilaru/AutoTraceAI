@@ -28,6 +28,8 @@ uv run python -m tests.golden_runs   # regenerate golden run digests (deliberate
 uv run autotrace-ai generate-dataset configs/datasets/initial_v1.json   # ~100-run dataset into data/store (resumable)
 uv run autotrace-ai dataset-summary --validate --deep   # counts, distributions, runtime, integrity
 uv run autotrace-ai extract-features --dataset large_v1 --assisted   # versioned feature tables (cached)
+uv run autotrace-ai cluster --dataset large_v1   # clustering benchmark (benchmarks/clustering_results.md)
+uv run --extra cpu autotrace-ai autoencoder --dataset large_v1   # needs the `cluster` results first
 uv run python -m autotrace_ai.ml.catalog   # regenerate docs/feature_catalog.md
 uv run python notebooks/run_notebooks.py   # re-execute the exploratory notebooks in place
 uv add <pkg>               # add a runtime dependency

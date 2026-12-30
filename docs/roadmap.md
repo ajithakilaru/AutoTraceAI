@@ -465,11 +465,14 @@ Exit criteria: a reader can reproduce every published number from the README.
 - Event-aligned 81-step, six-channel telemetry sequences for restricted and
   simulator-assisted inputs.
 - Development-fitted normalization and valid-sample masks.
-- Lightweight 1D convolutional autoencoder with a 24-dimensional latent vector.
+- Lightweight 1D convolutional autoencoder with a 24-dimensional latent vector,
+  redesigned on 2026-12-30 (ADR-043): the first version averaged over time and could
+  only reconstruct constant signals.
+- Held-out reconstruction error against a flat-line baseline, over three training seeds.
 - Masked reconstruction loss, reproducible training, validation early stopping,
   checkpoints, embeddings and CPU inference timing.
 - K-Means and HDBSCAN clustering over learned embeddings, benchmarked against the
-  existing engineered-feature clustering partitions and hidden-label evaluator.
+  engineered features with the same preprocessing, selection and hidden-label evaluator.
 - Actual `large_v1` comparison report at
   [benchmarks/telemetry_autoencoder_results.md](../benchmarks/telemetry_autoencoder_results.md).
 - Main application remains runnable without PyTorch; the optional command is

@@ -9,7 +9,8 @@ not as a correctness error.
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Final
+from statistics import fmean
+from typing import Final
 
 import matplotlib
 import numpy as np
@@ -45,6 +46,8 @@ _METRIC_NAMES: Final = (
     "scenario_nmi",
     "cluster_stability",
 )
+
+_COMPARED_METRICS: Final = ("noise_rate", "fault_ari", "fault_nmi", "scenario_ari", "scenario_nmi")
 
 
 @dataclass(frozen=True)
@@ -212,69 +215,6 @@ def benchmark_clustering(root: Path, dataset: str, result: ClusteringResult) -> 
     )
 
 
-def benchmark_embedding_clustering(
-    root: Path,
-    dataset: str,
-    result: Any,
-) -> ClusteringBenchmark:
-    """Evaluate learned-embedding assignments against hidden labels."""
-    evaluation_ids = set(result.metadata.evaluation_run_ids)
-    assignments = [
-        assignment for assignment in result.assignments if assignment.run_id in evaluation_ids
-    ]
-    run_ids = tuple(assignment.run_id for assignment in assignments)
-    labels = np.array([assignment.cluster_id for assignment in assignments], dtype=np.int64)
-    values = np.array([[assignment.latent_x, assignment.latent_y] for assignment in assignments])
-    with PublicStore(root, read_only=True) as public:
-        scenario_labels = np.array([public.run_row(run_id)["scenario_type"] for run_id in run_ids])
-    with GroundTruthStore(root, read_only=True) as private:
-        fault_labels = np.array(
-            [private.load_label(run_id).fault.fault_type.value for run_id in run_ids]
-        )
-    stability_value = result.metadata.selected_parameters.get("cluster_stability")
-    stability = None if stability_value is None else float(stability_value)
-    scopes = [
-        _metrics(
-            "all_evaluation_failures",
-            run_ids,
-            labels,
-            values,
-            fault_labels,
-            scenario_labels,
-            stability,
-        )
-    ]
-    nominal = fault_labels == FaultType.NOMINAL.value
-    fault_related = ~nominal
-    for scope, selected in (
-        ("nominal_failures", nominal),
-        ("fault_related_failures", fault_related),
-    ):
-        if not np.any(selected):
-            continue
-        scopes.append(
-            _metrics(
-                scope,
-                tuple(run_id for run_id, keep in zip(run_ids, selected, strict=True) if keep),
-                labels[selected],
-                values[selected],
-                fault_labels[selected],
-                scenario_labels[selected],
-                None,
-            )
-        )
-    return ClusteringBenchmark(
-        dataset=dataset,
-        feature_set=result.metadata.feature_set,
-        method=result.metadata.method,
-        evaluation_run_ids=run_ids,
-        selected_parameters=result.metadata.selected_parameters,
-        explained_variance_ratio=result.metadata.explained_variance_ratio,
-        software_versions=result.metadata.software_versions,
-        scopes=tuple(scopes),
-    )
-
-
 def benchmark_path(
     root: Path,
     dataset: str,
@@ -329,14 +269,15 @@ def write_embedding_benchmark(
     dataset: str,
     input_kind: str,
     method: ClusteringMethod,
-    benchmark: ClusteringBenchmark,
+    benchmarks: dict[int, ClusteringBenchmark],
 ) -> Path:
-    """Write a learned-embedding benchmark under the private half."""
+    """Write the learned-embedding benchmarks of every training seed, privately."""
     path = embedding_benchmark_path(root, dataset, input_kind, method)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text(
-        json.dumps(asdict(benchmark), indent=2, sort_keys=True) + "\n",
+        json.dumps({seed: asdict(b) for seed, b in benchmarks.items()}, indent=2, sort_keys=True)
+        + "\n",
         encoding="utf-8",
     )
     temporary.replace(path)
@@ -503,131 +444,155 @@ def load_benchmark_json(path: Path) -> ClusteringBenchmark:
     )
 
 
+@dataclass(frozen=True)
+class AutoencoderRun:
+    """One trained autoencoder: how well it reconstructs, and how its clusters score."""
+
+    input_kind: str
+    seed: int
+    epochs: int
+    best_epoch: int
+    max_epochs: int
+    runtime_s: float
+    model_size_bytes: int
+    inference_ms_per_run: float
+    model_mse: float
+    flat_line_mse: float
+    benchmarks: tuple[ClusteringBenchmark, ...]
+
+
+def _all_failures(benchmark: ClusteringBenchmark) -> ScopeMetrics:
+    return next(s for s in benchmark.scopes if s.scope == "all_evaluation_failures")
+
+
+def _spread(values: list[float | None]) -> str:
+    """Format the mean and the range over the training seeds."""
+    present = [value for value in values if value is not None]
+    if not present or len(present) < len(values):
+        return "n/a"
+    return f"{fmean(present):.3f} ({min(present):.3f} to {max(present):.3f})"
+
+
+def _comparison(name: str, learned: list[float | None], engineered: float | None) -> str | None:
+    """State how learned and engineered fault ARI compare, using every seed."""
+    values = [value for value in learned if value is not None]
+    if engineered is None or not values or len(values) < len(learned):
+        return None
+    if min(values) > engineered:
+        verdict = "above the engineered features for every seed"
+    elif max(values) < engineered:
+        verdict = "below the engineered features for every seed"
+    else:
+        verdict = "not consistently different from the engineered features across seeds"
+    return f"- **{name}:** fault ARI {_spread(learned)} is {verdict} ({engineered:.3f})."
+
+
 def render_autoencoder_report(
-    autoencoder_benchmarks: tuple[ClusteringBenchmark, ...],
+    runs: tuple[AutoencoderRun, ...],
     engineered_benchmarks: tuple[ClusteringBenchmark, ...],
-    runtime_metadata: dict[str, dict[str, float | int]],
+    *,
+    dataset: str,
+    command: str,
+    config_hashes: dict[str, str],
 ) -> str:
-    """Compare actual telemetry-autoencoder metrics to engineered-feature metrics."""
+    """Compare telemetry-autoencoder clustering with engineered-feature clustering."""
+    seeds = sorted({run.seed for run in runs})
     lines = [
         "# Telemetry autoencoder clustering benchmark",
         "",
-        "The telemetry autoencoder is optional and was trained on development and "
-        "validation rows only. Held-out evaluation rows were never used for tuning.",
+        "The weights are fitted on development runs. Validation runs only decide when "
+        "training stops and which epoch is kept. Held-out evaluation runs are used for "
+        "neither. A run that reaches the epoch limit was not stopped by validation.",
         "",
-        "No improvement is claimed unless the actual metrics demonstrate it.",
+        f"- Dataset: `{dataset}`",
+        f"- Command: `{command}`",
+        f"- Training seeds: {', '.join(str(seed) for seed in seeds)}",
+        *(
+            f"- Configuration hash, {kind} (first seed): `{value}`"
+            for kind, value in config_hashes.items()
+        ),
         "",
-        "## Training and CPU inference",
+        "## Training and reconstruction",
         "",
-        "| Input | Runtime (s) | Model size (bytes) | Inference (ms/run) |",
-        "|---|---:|---:|---:|",
+        "Reconstruction error is the masked mean squared error on held-out runs, in "
+        "normalized units. The flat line is the best constant per run and signal: a model "
+        "that does not beat it clearly has not learned how signals change over time.",
+        "",
+        "| Input | Seed | Epochs run (limit) | Best epoch | Error | Flat-line error | "
+        "Runtime (s) | Model size (bytes) | Inference (ms/run) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
-    for input_kind in ("restricted", "assisted"):
-        metadata = runtime_metadata.get(input_kind)
-        if metadata is None:
-            continue
-        lines.append(
-            f"| {input_kind} | {metadata['runtime_s']:.3f} | "
-            f"{int(metadata['model_size_bytes'])} | "
-            f"{metadata['inference_ms_per_run']:.3f} |"
-        )
+    lines += [
+        f"| {run.input_kind} | {run.seed} | {run.epochs} ({run.max_epochs}) | "
+        f"{run.best_epoch + 1} | {run.model_mse:.3f} | {run.flat_line_mse:.3f} | "
+        f"{run.runtime_s:.1f} | {run.model_size_bytes} | {run.inference_ms_per_run:.3f} |"
+        for run in runs
+    ]
     lines += [
         "",
         "## Clustering comparison",
         "",
-        "| Input | Method | AE clusters | AE noise | AE silhouette | AE fault ARI | "
-        "AE scenario ARI | Engineered clusters | Engineered noise | "
-        "Engineered silhouette | Engineered fault ARI | Engineered scenario ARI |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "Held-out failed runs. Learned and engineered features go through the same "
+        "preprocessing, PCA, parameter selection and clustering code. Autoencoder values "
+        "are the mean over the training seeds, with the range in brackets.",
+        "",
+        "| Input | Method | Features | Clusters | Noise | Fault ARI | Fault NMI | "
+        "Scenario ARI | Scenario NMI |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|",
     ]
-    engineered_by_model = {
-        (benchmark.feature_set, benchmark.method): benchmark for benchmark in engineered_benchmarks
-    }
-    autoencoder_by_model = {
-        (benchmark.feature_set, benchmark.method): benchmark for benchmark in autoencoder_benchmarks
-    }
+    engineered_by_model = {(b.feature_set, b.method): b for b in engineered_benchmarks}
+    findings: list[str] = []
     for feature_set in ClusteringFeatureSet:
         for method in ClusteringMethod:
-            auto = autoencoder_by_model.get((feature_set, method))
-            engineered = engineered_by_model.get((feature_set, method))
-            if auto is None:
-                continue
-            auto_scope = next(
-                scope for scope in auto.scopes if scope.scope == "all_evaluation_failures"
-            )
-            engineered_scope = (
-                next(
-                    scope for scope in engineered.scopes if scope.scope == "all_evaluation_failures"
-                )
-                if engineered is not None
-                else None
-            )
-            values = [
-                feature_set.value,
-                method.value,
-                str(auto_scope.cluster_count),
-                _format(auto_scope.noise_rate),
-                _format(auto_scope.silhouette),
-                _format(auto_scope.fault_ari),
-                _format(auto_scope.scenario_ari),
-                "n/a" if engineered_scope is None else str(engineered_scope.cluster_count),
-                "n/a" if engineered_scope is None else _format(engineered_scope.noise_rate),
-                "n/a" if engineered_scope is None else _format(engineered_scope.silhouette),
-                "n/a" if engineered_scope is None else _format(engineered_scope.fault_ari),
-                "n/a" if engineered_scope is None else _format(engineered_scope.scenario_ari),
+            learned = [
+                _all_failures(b)
+                for run in runs
+                for b in run.benchmarks
+                if (b.feature_set, b.method) == (feature_set, method)
             ]
-            lines.append("| " + " | ".join(values) + " |")
+            if not learned:
+                continue
+            start = f"| {feature_set.value} | {method.value} |"
+            counts = sorted({scope.cluster_count for scope in learned})
+            shown = str(counts[0]) if len(counts) == 1 else f"{counts[0]} to {counts[-1]}"
+            lines.append(
+                f"{start} autoencoder | {shown} | "
+                + " | ".join(
+                    _spread([getattr(scope, name) for scope in learned])
+                    for name in _COMPARED_METRICS
+                )
+                + " |"
+            )
+            engineered = engineered_by_model.get((feature_set, method))
+            if engineered is None:
+                continue
+            scope = _all_failures(engineered)
+            lines.append(
+                f"{start} engineered | {scope.cluster_count} | "
+                + " | ".join(_format(getattr(scope, name)) for name in _COMPARED_METRICS)
+                + " |"
+            )
+            finding = _comparison(
+                f"{feature_set.value} / {method.value}",
+                [item.fault_ari for item in learned],
+                scope.fault_ari,
+            )
+            if finding is not None:
+                findings.append(finding)
+    lines += ["", "## Findings", "", *(findings or ["- No engineered benchmark to compare with."])]
     lines += [
         "",
         "## Interpretation",
         "",
-        "- ARI and NMI are descriptive comparisons with hidden fault labels and scenario "
-        "families after clustering.",
-        "- A larger fault ARI does not establish a causal mechanism.",
+        "- ARI and NMI compare clusters with hidden fault labels and scenario families "
+        "after clustering. 1 is perfect agreement and an ARI near 0 is chance level: a "
+        "difference between two values near 0 has no practical meaning.",
+        "- The results are descriptive. They do not establish a causal mechanism, and hold "
+        "for this dataset, these partitions and these settings only.",
+        "- The model is unsupervised: a higher scenario than fault ARI means its latent "
+        "vector describes the driving situation more than the fault.",
         "- HDBSCAN noise is unclassified data, not an incorrect prediction.",
-        "- If engineered-feature fault ARI is larger, engineered features performed better "
-        "on that metric in this protocol.",
-        "- If telemetry-autoencoder fault ARI is larger, the result demonstrates a "
-        "difference only for this dataset, partition, seed, and configuration.",
-        "",
-    ]
-    for feature_set in ClusteringFeatureSet:
-        for method in ClusteringMethod:
-            auto = autoencoder_by_model.get((feature_set, method))
-            engineered = engineered_by_model.get((feature_set, method))
-            if auto is None or engineered is None:
-                continue
-            auto_scope = next(
-                scope for scope in auto.scopes if scope.scope == "all_evaluation_failures"
-            )
-            engineered_scope = next(
-                scope for scope in engineered.scopes if scope.scope == "all_evaluation_failures"
-            )
-            auto_fault = auto_scope.fault_ari
-            engineered_fault = engineered_scope.fault_ari
-            if auto_fault is None or engineered_fault is None:
-                continue
-            if auto_fault > engineered_fault:
-                lines.append(
-                    f"- **{feature_set.value} / {method.value}:** actual metrics show "
-                    f"autoencoder fault ARI {_format(auto_fault)} above engineered "
-                    f"{_format(engineered_fault)}. This is a demonstrated difference "
-                    "for this protocol, not a causal claim."
-                )
-            elif engineered_fault > auto_fault:
-                lines.append(
-                    f"- **{feature_set.value} / {method.value}:** engineered features "
-                    f"performed better on fault ARI ({_format(engineered_fault)} versus "
-                    f"{_format(auto_fault)}). Possible reasons include the engineered "
-                    "fault-specific residual features, the selected feature definitions, "
-                    "and the autoencoder prioritizing scenario dynamics rather than "
-                    "fault mechanisms."
-                )
-    lines += [
-        "",
-        "The autoencoder is unsupervised. A larger scenario ARI may mean the latent "
-        "representation preserved scenario-family structure, not that it found a "
-        "causal fault mechanism.",
+        "- The spread covers training seeds, not the choice of dataset or partition.",
         "",
     ]
     return "\n".join(lines)

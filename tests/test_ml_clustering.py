@@ -7,10 +7,12 @@ import pandas as pd
 import pytest
 
 from autotrace_ai.benchmarks.clustering import (
+    AutoencoderRun,
     ClusteringBenchmark,
     ScopeMetrics,
     _metrics,
     _purity,
+    render_autoencoder_report,
     render_report,
 )
 from autotrace_ai.ml.clustering import (
@@ -183,3 +185,53 @@ def test_report_documents_transductive_hdbscan_and_noise() -> None:
     report = render_report((benchmark,))
     assert "transductive" in report
     assert "not a correctness error" in report
+
+
+def _benchmark(fault_ari: float) -> ClusteringBenchmark:
+    scope = ScopeMetrics(
+        scope="all_evaluation_failures",
+        run_count=5,
+        cluster_count=2,
+        noise_rate=0.0,
+        silhouette=0.5,
+        fault_ari=fault_ari,
+        fault_nmi=0.1,
+        fault_purity=0.5,
+        scenario_ari=0.2,
+        scenario_nmi=0.2,
+        cluster_stability=None,
+    )
+    return ClusteringBenchmark(
+        dataset="toy",
+        feature_set=ClusteringFeatureSet.RESTRICTED,
+        method=ClusteringMethod.KMEANS,
+        evaluation_run_ids=("r0",),
+        selected_parameters={},
+        explained_variance_ratio=(1.0,),
+        software_versions={},
+        scopes=(scope,),
+    )
+
+
+@pytest.mark.parametrize(
+    ("engineered", "expected"),
+    [(0.05, "above"), (0.9, "below"), (0.2, "not consistently different")],
+)
+def test_autoencoder_report_draws_its_conclusion_from_every_seed(
+    engineered: float, expected: str
+) -> None:
+    runs = tuple(
+        AutoencoderRun("restricted", seed, 40, 19, 300, 1.0, 10, 0.1, 0.2, 0.6, (_benchmark(ari),))
+        for seed, ari in enumerate((0.1, 0.3))
+    )
+    report = render_autoencoder_report(
+        runs,
+        (_benchmark(engineered),),
+        dataset="toy",
+        command="the command",
+        config_hashes={"restricted": "abc"},
+    )
+    findings = report[report.index("## Findings") : report.index("## Interpretation")]
+    assert f"0.200 (0.100 to 0.300) is {expected}" in findings
+    for text in ("the command", "Training seeds: 0, 1", "`abc`", "| 20 | 0.200 | 0.600 |"):
+        assert text in report

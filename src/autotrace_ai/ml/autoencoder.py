@@ -4,17 +4,24 @@ This module imports PyTorch only when it is loaded. The main application and CLI
 remain runnable without the optional ``cpu`` extra because the CLI imports this
 module only inside the ``autoencoder`` command.
 
-The autoencoder trains on development and validation telemetry, never the held-out
-evaluation partition. It learns a 24-dimensional latent representation by default
-from event-aligned, fixed-length public or simulator-assisted sequences.
+The weights are fitted on development telemetry. Validation telemetry only decides when
+to stop, and the held-out evaluation partition is used by neither. The model learns a
+24-dimensional latent representation by default from event-aligned, fixed-length public
+or simulator-assisted sequences.
+
+The latent vector is computed from every time position of the encoded sequence, so it
+can represent *when* something happens. The learned embeddings have the layout of a
+feature table: :func:`autotrace_ai.ml.clustering.cluster_dataset` clusters them exactly
+as it clusters the engineered features.
 
 This module is blind: it opens the public half of a store only. Simulator-assisted
 sequences come from true kinematics, so the caller has to pass in a loader for them
 (:func:`autotrace_ai.ml.assisted.assisted_sequence_loader`).
 """
 
+import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from enum import StrEnum
 from importlib.metadata import version
 from pathlib import Path
@@ -24,9 +31,6 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 import torch
-from sklearn.cluster import HDBSCAN, KMeans
-from sklearn.decomposition import PCA
-from sklearn.metrics import silhouette_score
 from torch import Tensor, nn
 from torch.utils.data import DataLoader, Dataset
 
@@ -34,13 +38,10 @@ from autotrace_ai import __version__
 from autotrace_ai.ml.events import WINDOW_CHANNELS, anchor_event, event_window, window_grid
 from autotrace_ai.ml.signals import BoolArray, FloatArray, load_signals
 from autotrace_ai.schemas.clustering import (
-    ClusteringConfig,
     ClusteringFeatureSet,
     ClusteringMethod,
-    ClusteringModelMetadata,
-    ClusterProfile,
+    ClusteringResult,
 )
-from autotrace_ai.schemas.safety import Verdict
 from autotrace_ai.storage.layout import StoreLayout
 from autotrace_ai.storage.public import PublicStore
 
@@ -49,6 +50,11 @@ LIBRARIES: Final = ("numpy", "pandas", "scikit-learn", "torch", "pyarrow")
 
 SequenceLoader = Callable[[str, float], tuple[FloatArray, BoolArray]]
 """Maps a run ID and its anchor time to ``(steps, channels)`` values and a presence mask."""
+
+
+ARCHITECTURE_VERSION: Final = 2
+"""Changes with the network layout. Version 1 averaged over time before the latent vector
+and could only reconstruct a constant signal."""
 
 
 class SequenceInputKind(StrEnum):
@@ -71,8 +77,8 @@ class SequenceConfig:
     kernel_size: int = 3
     batch_size: int = 64
     learning_rate: float = 1e-3
-    max_epochs: int = 50
-    patience: int = 8
+    max_epochs: int = 300
+    patience: int = 20
     seed: int = 0
 
     def __post_init__(self) -> None:
@@ -179,6 +185,7 @@ class SequenceData:
     """Fixed-length event-aligned telemetry tensors."""
 
     run_ids: tuple[str, ...]
+    base_scenario_ids: tuple[str, ...]
     partitions: tuple[str, ...]
     values: Tensor
     mask: Tensor
@@ -214,26 +221,6 @@ class AutoencoderMetadata:
     software_versions: dict[str, str]
 
 
-@dataclass(frozen=True)
-class EmbeddingAssignment:
-    """One failed run's learned-embedding cluster assignment."""
-
-    run_id: str
-    cluster_id: int
-    noise: bool
-    latent_x: float
-    latent_y: float
-
-
-@dataclass(frozen=True)
-class EmbeddingClusteringResult:
-    """K-Means or HDBSCAN assignments over learned latent embeddings."""
-
-    metadata: ClusteringModelMetadata
-    assignments: tuple[EmbeddingAssignment, ...]
-    profiles: tuple[ClusterProfile, ...]
-
-
 class SequenceDataset(Dataset[tuple[Tensor, Tensor]]):
     """Tensor dataset for a sequence autoencoder."""
 
@@ -249,39 +236,55 @@ class SequenceDataset(Dataset[tuple[Tensor, Tensor]]):
 
 
 class ConvAutoencoder(nn.Module):
-    """Lightweight 1D convolutional autoencoder."""
+    """Lightweight 1D convolutional autoencoder that keeps the time axis.
+
+    Two strided convolutions shorten the sequence to about a quarter. All remaining time
+    positions are flattened into the latent layer, and the decoder mirrors the encoder.
+    """
 
     def __init__(self, config: SequenceConfig) -> None:
         super().__init__()
         channels = len(config.channels)
         first, second = config.hidden_channels
-        padding = config.kernel_size // 2
+        kernel, padding = config.kernel_size, config.kernel_size // 2
+        half = (config.input_length + 1) // 2
+        quarter = (half + 1) // 2
         self.config = config
+        self._encoded_shape = (second, quarter)
         self.encoder = nn.Sequential(
-            nn.Conv1d(channels, first, config.kernel_size, padding=padding),
+            nn.Conv1d(channels, first, kernel, stride=2, padding=padding),
             nn.ReLU(),
-            nn.Conv1d(first, second, config.kernel_size, padding=padding),
+            nn.Conv1d(first, second, kernel, stride=2, padding=padding),
             nn.ReLU(),
-            nn.AdaptiveAvgPool1d(1),
+            nn.Flatten(),
         )
-        self.to_latent = nn.Linear(second, config.latent_dim)
-        self.from_latent = nn.Linear(config.latent_dim, second)
+        self.to_latent = nn.Linear(second * quarter, config.latent_dim)
+        self.from_latent = nn.Linear(config.latent_dim, second * quarter)
+        # A stride-2 transposed convolution gives an odd length; one more step of output
+        # padding restores an even one.
         self.decoder = nn.Sequential(
-            nn.ConvTranspose1d(second, first, config.kernel_size, padding=padding),
             nn.ReLU(),
-            nn.ConvTranspose1d(first, channels, config.kernel_size, padding=padding),
+            nn.ConvTranspose1d(
+                second, first, kernel, stride=2, padding=padding, output_padding=1 - half % 2
+            ),
+            nn.ReLU(),
+            nn.ConvTranspose1d(
+                first,
+                channels,
+                kernel,
+                stride=2,
+                padding=padding,
+                output_padding=1 - config.input_length % 2,
+            ),
         )
 
     def encode(self, values: Tensor) -> Tensor:
         """Return a latent vector for each sequence."""
-        encoded = cast(Tensor, self.encoder(values.transpose(1, 2))).squeeze(-1)
-        return cast(Tensor, self.to_latent(encoded))
+        return cast(Tensor, self.to_latent(self.encoder(values.transpose(1, 2))))
 
     def forward(self, values: Tensor) -> Tensor:
         """Reconstruct a sequence with the same shape as ``values``."""
-        latent = self.encode(values)
-        decoded = self.from_latent(latent).unsqueeze(-1)
-        decoded = decoded.expand(-1, -1, values.shape[1])
+        decoded = self.from_latent(self.encode(values)).unflatten(1, self._encoded_shape)
         return cast(Tensor, self.decoder(decoded).transpose(1, 2))
 
 
@@ -290,6 +293,35 @@ def masked_mse_loss(reconstruction: Tensor, values: Tensor, mask: Tensor) -> Ten
     valid = mask.to(dtype=reconstruction.dtype)
     denominator = valid.sum().clamp_min(1.0)
     return ((reconstruction - values).square() * valid).sum() / denominator
+
+
+@dataclass(frozen=True)
+class ReconstructionQuality:
+    """Masked reconstruction error on held-out runs, in normalized units.
+
+    Attributes:
+        model_mse: Error of the autoencoder.
+        flat_line_mse: Error of the best constant per run and channel. A model that is not
+            clearly below it has learned nothing about how signals change over time.
+    """
+
+    model_mse: float
+    flat_line_mse: float
+
+
+def reconstruction_quality(data: SequenceData, model: ConvAutoencoder) -> ReconstructionQuality:
+    """Measure a trained model on the evaluation partition. Never used for training."""
+    rows = _partition_indices(data, "evaluation")
+    values, mask = data.values[rows], data.mask[rows]
+    weights = mask.to(values.dtype)
+    mean = (values * weights).sum(1, keepdim=True) / weights.sum(1, keepdim=True).clamp_min(1.0)
+    model.eval()
+    with torch.inference_mode():
+        reconstruction = model(values)
+    return ReconstructionQuality(
+        model_mse=float(masked_mse_loss(reconstruction, values, mask)),
+        flat_line_mse=float(masked_mse_loss(mean.expand_as(values), values, mask)),
+    )
 
 
 def _software_versions() -> dict[str, str]:
@@ -340,6 +372,7 @@ def prepare_sequences(
     if (assisted_loader is not None) != (input_kind is SequenceInputKind.ASSISTED):
         raise ValueError("assisted_loader must be given for assisted input only")
     run_ids: list[str] = []
+    base_scenario_ids: list[str] = []
     partitions: list[str] = []
     values: list[npt.NDArray[np.float64]] = []
     masks: list[npt.NDArray[np.bool_]] = []
@@ -347,7 +380,7 @@ def prepare_sequences(
         load = assisted_loader or restricted_sequence_loader(public, config)
         memberships = public.dataset_runs(dataset)
         scenarios: dict[str, Any] = {}
-        for run_id, _, partition in memberships:
+        for run_id, base_scenario_id, partition in memberships:
             row = public.run_row(run_id)
             if row["telemetry_path"] is None:
                 continue
@@ -361,6 +394,7 @@ def prepare_sequences(
             mask_array = present[:, None] & np.isfinite(sequence)
             sequence = np.where(mask_array, sequence, 0.0)
             run_ids.append(run_id)
+            base_scenario_ids.append(base_scenario_id)
             partitions.append(partition.value)
             values.append(sequence)
             masks.append(mask_array)
@@ -374,6 +408,7 @@ def prepare_sequences(
     normalized = torch.where(mask_tensor, normalized, torch.zeros_like(normalized))
     return SequenceData(
         run_ids=tuple(run_ids),
+        base_scenario_ids=tuple(base_scenario_ids),
         partitions=tuple(partitions),
         values=normalized,
         mask=mask_tensor,
@@ -420,7 +455,7 @@ def train_autoencoder(
     best_validation = float("inf")
     best_epoch = 0
     waited = 0
-    started = __import__("time").perf_counter()
+    started = time.perf_counter()
     for epoch in range(data.config.max_epochs):
         model.train()
         losses: list[float] = []
@@ -454,18 +489,16 @@ def train_autoencoder(
     if best_state is None:
         raise RuntimeError("training produced no checkpoint")
     model.load_state_dict(best_state)
-    runtime_s = __import__("time").perf_counter() - started
+    runtime_s = time.perf_counter() - started
     model_size_bytes = sum(
         parameter.numel() * parameter.element_size() for parameter in model.parameters()
     )
     sample = data.values[evaluation[: min(100, len(evaluation))]]
-    inference_started = __import__("time").perf_counter()
+    inference_started = time.perf_counter()
     with torch.inference_mode():
         for index in range(0, len(sample), data.config.batch_size):
             model(sample[index : index + data.config.batch_size])
-    inference_ms_per_run = (
-        (__import__("time").perf_counter() - inference_started) * 1000.0 / len(sample)
-    )
+    inference_ms_per_run = (time.perf_counter() - inference_started) * 1000.0 / len(sample)
     history = TrainingHistory(
         train_loss=tuple(train_loss),
         validation_loss=tuple(validation_loss),
@@ -486,12 +519,13 @@ def train_autoencoder(
     checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
+            "architecture_version": ARCHITECTURE_VERSION,
             "model_state": best_state,
             "optimizer_state": optimizer.state_dict(),
             "config": data.config.to_dict(),
             "normalizer": {
-                "mean": data.normalizer.mean,
-                "std": data.normalizer.std,
+                "mean": data.normalizer.mean.tolist(),
+                "std": data.normalizer.std.tolist(),
             },
             "history": {
                 "train_loss": history.train_loss,
@@ -520,8 +554,18 @@ def load_checkpoint(
 ) -> tuple[
     ConvAutoencoder, SequenceConfig, SequenceNormalizer, TrainingHistory, AutoencoderMetadata
 ]:
-    """Load a saved autoencoder checkpoint."""
-    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    """Load a saved autoencoder checkpoint, without executing any pickled code.
+
+    Raises:
+        ValueError: If the checkpoint holds another network layout.
+    """
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    found = checkpoint.get("architecture_version", 1)
+    if found != ARCHITECTURE_VERSION:
+        raise ValueError(
+            f"{checkpoint_path} has architecture version {found}, expected "
+            f"{ARCHITECTURE_VERSION}; train the autoencoder again"
+        )
     config = SequenceConfig.from_dict(checkpoint["config"])
     model = ConvAutoencoder(config)
     model.load_state_dict(checkpoint["model_state"])
@@ -555,7 +599,12 @@ def extract_embeddings(
     data: SequenceData,
     model: ConvAutoencoder,
 ) -> pd.DataFrame:
-    """Encode every telemetry sequence into its latent vector."""
+    """Encode every telemetry sequence into its latent vector.
+
+    Returns:
+        One row per run with the layout of a feature table: the base scenario and the
+        partition, then the latent values.
+    """
     model.eval()
     embeddings: list[npt.NDArray[np.float64]] = []
     loader = DataLoader(
@@ -569,7 +618,8 @@ def extract_embeddings(
     latent = np.vstack(embeddings)
     columns = [f"latent_{index:02d}" for index in range(data.config.latent_dim)]
     table = pd.DataFrame(latent, index=data.run_ids, columns=columns)
-    table.insert(0, "partition", data.partitions)
+    table.insert(0, "base_scenario_id", data.base_scenario_ids)
+    table.insert(1, "partition", data.partitions)
     return table
 
 
@@ -615,7 +665,7 @@ def write_reconstruction_plot(
     input_values = (values * std + mean).cpu().numpy()[0]
     reconstructed = (reconstruction * std + mean).cpu().numpy()[0]
     valid = mask.cpu().numpy()[0]
-    times = np.arange(data.config.input_length) * data.config.period_s
+    times = window_grid(data.config.period_s, data.config.before_s, data.config.after_s)
     figure, axes = plt.subplots(len(data.config.channels), 1, figsize=(9, 12), sharex=True)
     for channel, (axis, name) in enumerate(zip(axes, data.config.channels, strict=True)):
         observed = np.where(valid[:, channel], input_values[:, channel], np.nan)
@@ -632,215 +682,9 @@ def write_reconstruction_plot(
     plt.close(figure)
 
 
-def write_embedding_scatter(result: EmbeddingClusteringResult, path: Path) -> None:
-    """Write a latent PCA scatter plot of learned-embedding assignments."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    from matplotlib import pyplot as plt
-
-    figure, axis = plt.subplots(figsize=(7, 5))
-    for cluster_id in sorted({assignment.cluster_id for assignment in result.assignments}):
-        selected = [
-            assignment for assignment in result.assignments if assignment.cluster_id == cluster_id
-        ]
-        axis.scatter(
-            [assignment.latent_x for assignment in selected],
-            [assignment.latent_y for assignment in selected],
-            label="noise" if cluster_id == -1 else f"cluster {cluster_id}",
-            color="#9aa0a6" if cluster_id == -1 else None,
-            alpha=0.85,
-        )
-    axis.set_xlabel("Latent PCA 1")
-    axis.set_ylabel("Latent PCA 2")
-    axis.legend()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    figure.tight_layout()
-    figure.savefig(path, dpi=160)
-    plt.close(figure)
-
-
-def _silhouette(labels: npt.NDArray[np.int64], values: npt.NDArray[np.float64]) -> float:
-    unique = np.unique(labels)
-    if len(unique) < 2 or len(unique) >= len(values):
-        return float("-inf")
-    return float(silhouette_score(values, labels))
-
-
-def _hdbscan_silhouette(
-    labels: npt.NDArray[np.int64], values: npt.NDArray[np.float64]
-) -> tuple[float, float]:
-    non_noise = labels != -1
-    selected = labels[non_noise]
-    unique = np.unique(selected)
-    if len(unique) < 2 or len(selected) < 3:
-        return float("-inf"), float("nan")
-    return float(silhouette_score(values[non_noise], selected)), float(np.mean(~non_noise))
-
-
-def _failed_run_ids(root: Path, dataset: str, embeddings: pd.DataFrame) -> tuple[str, ...]:
-    with PublicStore(root, read_only=True) as public:
-        failed = [
-            run_id
-            for run_id in embeddings.index
-            if Verdict(public.run_row(str(run_id))["verdict"]) is Verdict.FAIL
-        ]
-    return tuple(sorted(failed))
-
-
-def _profiles(
-    embeddings: pd.DataFrame,
-    run_ids: tuple[str, ...],
-    labels: npt.NDArray[np.int64],
-    pca_values: npt.NDArray[np.float64],
-) -> tuple[ClusterProfile, ...]:
-    latent_columns = [column for column in embeddings.columns if column.startswith("latent_")]
-    profiles: list[ClusterProfile] = []
-    for cluster_id in sorted(np.unique(labels)):
-        selected = labels == cluster_id
-        selected_ids = tuple(run_id for run_id, keep in zip(run_ids, selected, strict=True) if keep)
-        centroid = pca_values[selected].mean(axis=0)
-        distances = np.linalg.norm(pca_values[selected] - centroid, axis=1)
-        representative = selected_ids[int(np.argmin(distances))]
-        means = embeddings.loc[list(selected_ids), latent_columns].mean(axis=0)
-        profiles.append(
-            ClusterProfile(
-                cluster_id=int(cluster_id),
-                run_count=len(selected_ids),
-                noise=bool(cluster_id == -1),
-                representative_run_id=representative,
-                feature_mean={name: float(value) for name, value in means.items()},
-            )
-        )
-    return tuple(profiles)
-
-
-def cluster_embeddings(
-    root: Path,
-    dataset: str,
-    input_kind: SequenceInputKind,
-    method: ClusteringMethod,
-    embeddings: pd.DataFrame,
-    config: ClusteringConfig | None = None,
-) -> EmbeddingClusteringResult:
-    """Cluster failed learned embeddings with K-Means or HDBSCAN."""
-    config = config or ClusteringConfig()
-    failed = _failed_run_ids(root, dataset, embeddings)
-    failed_table = embeddings.loc[list(failed)]
-    dev = failed_table[failed_table["partition"] == "development"]
-    validation = failed_table[failed_table["partition"] == "validation"]
-    evaluation = failed_table[failed_table["partition"] == "evaluation"]
-    if len(dev) < 2 or len(validation) < 2 or len(evaluation) < 2:
-        raise ValueError("at least two failed runs are required in every partition")
-    latent_columns = [column for column in embeddings.columns if column.startswith("latent_")]
-    dev_values = dev[latent_columns].to_numpy(dtype=float)
-    validation_values = validation[latent_columns].to_numpy(dtype=float)
-    evaluation_values = evaluation[latent_columns].to_numpy(dtype=float)
-    selected_parameters: dict[str, int | float | str | None] = {}
-    if method is ClusteringMethod.KMEANS:
-        best: tuple[float, int] | None = None
-        for k in config.kmeans_k:
-            if k < 2 or k >= len(validation_values):
-                continue
-            model = KMeans(n_clusters=k, n_init=20, random_state=config.random_seed)
-            model.fit(dev_values)
-            labels = model.predict(validation_values)
-            score = _silhouette(labels, validation_values)
-            candidate = (score, k)
-            if best is None or candidate > best:
-                best = candidate
-        if best is None:
-            raise ValueError("no valid K-Means parameter candidate")
-        k = best[1]
-        model = KMeans(n_clusters=k, n_init=20, random_state=config.random_seed)
-        model.fit(dev_values)
-        labels = model.predict(evaluation_values).astype(np.int64)
-        run_ids = tuple(str(run_id) for run_id in evaluation.index)
-        fitted_ids = tuple(str(run_id) for run_id in dev.index)
-        selected_parameters.update({"k": k, "latent_dim": len(latent_columns)})
-    else:
-        best_hdbscan: tuple[float, int, int | None] | None = None
-        combined = np.vstack((dev_values, validation_values))
-        for min_cluster_size in config.hdbscan_min_cluster_size:
-            if min_cluster_size < 2 or min_cluster_size > len(combined):
-                continue
-            for min_samples in config.hdbscan_min_samples:
-                model = HDBSCAN(
-                    min_cluster_size=min_cluster_size,
-                    min_samples=min_samples,
-                    metric="euclidean",
-                    cluster_selection_method="eom",
-                    copy=False,
-                )
-                labels = model.fit_predict(combined)
-                silhouette, noise_rate = _hdbscan_silhouette(labels, combined)
-                if not np.isfinite(silhouette):
-                    continue
-                score = silhouette - 0.25 * noise_rate
-                hdbscan_candidate = (score, -min_cluster_size, min_samples)
-                if best_hdbscan is None or hdbscan_candidate[:2] > best_hdbscan[:2]:
-                    best_hdbscan = hdbscan_candidate
-        if best_hdbscan is None:
-            raise ValueError("no valid HDBSCAN parameter candidate")
-        min_cluster_size = -best_hdbscan[1]
-        min_samples = best_hdbscan[2]
-        combined = np.vstack((dev_values, validation_values, evaluation_values))
-        model = HDBSCAN(
-            min_cluster_size=min_cluster_size,
-            min_samples=min_samples,
-            metric="euclidean",
-            cluster_selection_method="eom",
-            copy=False,
-        )
-        labels = model.fit_predict(combined).astype(np.int64)
-        run_ids = tuple(
-            str(run_id) for run_id in (*dev.index, *validation.index, *evaluation.index)
-        )
-        fitted_ids = run_ids
-        selected_parameters.clear()
-        selected_parameters.update(
-            {
-                "min_cluster_size": min_cluster_size,
-                "min_samples": min_samples,
-                "latent_dim": len(latent_columns),
-            }
-        )
-    pca = PCA(n_components=2, svd_solver="full")
-    pca_values = pca.fit_transform(
-        embeddings.loc[list(run_ids), latent_columns].to_numpy(dtype=float)
-    )
-    assignments = tuple(
-        EmbeddingAssignment(
-            run_id=run_id,
-            cluster_id=int(cluster_id),
-            noise=bool(cluster_id == -1),
-            latent_x=float(pca_values[index, 0]),
-            latent_y=float(pca_values[index, 1]),
-        )
-        for index, (run_id, cluster_id) in enumerate(zip(run_ids, labels, strict=True))
-    )
-    feature_set = (
-        ClusteringFeatureSet.RESTRICTED
-        if input_kind is SequenceInputKind.RESTRICTED
-        else ClusteringFeatureSet.ASSISTED
-    )
-    metadata = ClusteringModelMetadata(
-        dataset=dataset,
-        feature_set=feature_set,
-        method=method,
-        config=config,
-        selected_parameters=selected_parameters,
-        preprocessing_fitted_run_ids=tuple(str(run_id) for run_id in dev.index),
-        fitted_run_ids=fitted_ids,
-        evaluation_run_ids=tuple(str(run_id) for run_id in evaluation.index),
-        explained_variance_ratio=tuple(float(value) for value in pca.explained_variance_ratio_),
-        software_versions=_software_versions(),
-    )
-    return EmbeddingClusteringResult(
-        metadata=metadata,
-        assignments=assignments,
-        profiles=_profiles(embeddings, run_ids, labels, pca_values),
-    )
+def clustering_feature_set(input_kind: SequenceInputKind) -> ClusteringFeatureSet:
+    """Return the engineered feature set that reads the same tier of data."""
+    return ClusteringFeatureSet(input_kind.value)
 
 
 def embedding_result_path(
@@ -863,20 +707,12 @@ def write_embedding_result(
     dataset: str,
     input_kind: SequenceInputKind,
     method: ClusteringMethod,
-    result: EmbeddingClusteringResult,
+    result: ClusteringResult,
 ) -> Path:
     """Write a learned-embedding clustering result atomically."""
     path = embedding_result_path(root, dataset, input_kind, method)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
-    payload = {
-        "metadata": result.metadata.model_dump(mode="json"),
-        "assignments": [asdict(assignment) for assignment in result.assignments],
-        "profiles": [profile.model_dump(mode="json") for profile in result.profiles],
-    }
-    temporary.write_text(
-        __import__("json").dumps(payload, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    temporary.write_text(result.model_dump_json(indent=2) + "\n", encoding="utf-8")
     temporary.replace(path)
     return path

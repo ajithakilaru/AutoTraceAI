@@ -931,3 +931,29 @@ Decision:
 Consequences: Datasets generated with 0.1.0 keep their identifiers and are never mixed
 with new runs. `Vehicle.step` is now copied code: a contract test compares it with the
 installed HighwayEnv. A test pins the exact bits of the functions on both CI platforms.
+
+## ADR-043: Autoencoder that keeps the time axis, compared through one pipeline
+
+Date: 2026-12-30. Status: Accepted.
+
+Context: The first autoencoder averaged the encoded sequence over time and repeated one
+vector in the decoder, so away from the window edges its output was constant. Its error
+on held-out `large_v1` runs was 0.636, against 0.655 for the best flat line per run. The
+shape tests passed. It was also compared with the engineered features after one training
+seed, with another K-Means selection rule.
+
+Decision:
+
+- Two strided convolutions, then a linear layer over all remaining time positions; the
+  decoder mirrors the encoder. The latent size stays 24.
+- Learned embeddings are laid out as a feature table and clustered by
+  `ml.clustering.cluster_dataset`, the same code the engineered features use.
+- The report gives the held-out error next to the flat-line error, and the mean and
+  range over three training seeds. Its findings are derived from the values.
+- Checkpoints carry an architecture version and are loaded without executing pickled code.
+
+Consequences: The held-out error on `large_v1` is 0.013 to 0.014. All six trainings
+reached the limit of 300 epochs, with nearly flat validation loss. Agreement of the
+clusters with the fault labels stays near chance (mean ARI 0.022 to 0.045), while
+agreement with the scenario family is high (0.483 to 0.635): describing the motion well
+is not the same as isolating a fault. Version 1 checkpoints are rejected.

@@ -1,9 +1,11 @@
 """Tests for the optional PyTorch telemetry autoencoder."""
 
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
@@ -20,12 +22,15 @@ from autotrace_ai.ml.autoencoder import (  # noqa: E402
     SequenceData,
     SequenceInputKind,
     SequenceNormalizer,
+    extract_embeddings,
     load_checkpoint,
     masked_mse_loss,
     prepare_sequences,
+    reconstruction_quality,
     train_autoencoder,
 )
 from autotrace_ai.ml.events import window_grid  # noqa: E402
+from autotrace_ai.ml.pipeline import feature_columns  # noqa: E402
 from autotrace_ai.storage.layout import StoreLayout  # noqa: E402
 from tests.conftest import REPO_ROOT  # noqa: E402
 
@@ -52,6 +57,7 @@ def _sequence_data() -> SequenceData:
     partitions = ("development",) * 4 + ("validation",) * 4 + ("evaluation",) * 4
     return SequenceData(
         run_ids=tuple(f"r{index}" for index in range(12)),
+        base_scenario_ids=tuple(f"b{index}" for index in range(12)),
         partitions=partitions,
         values=values,
         mask=mask,
@@ -93,6 +99,65 @@ def test_training_smoke_and_checkpoint_loading(tmp_path: Path) -> None:
     assert loaded_metadata == metadata
     assert loaded(data.values[:1]).shape == data.values[:1].shape
     assert model(data.values[:1]).shape == data.values[:1].shape
+
+
+def _moving_data() -> SequenceData:
+    """Runs that differ only in when a step change happens."""
+    data = _sequence_data()
+    length = data.config.input_length
+    steps = [10 + 5 * index for index in range(12)]
+    values = torch.stack([(torch.arange(length) >= step).float() * 2 - 1 for step in steps])
+    config = replace(data.config, max_epochs=150, patience=150, learning_rate=5e-3)
+    return replace(data, values=values[:, :, None].repeat(1, 1, 6), config=config)
+
+
+def test_the_model_learns_how_signals_change_over_time(tmp_path: Path) -> None:
+    # Version 1 averaged over time: its reconstructions were constant, and runs that
+    # differ only in timing had nearly the same latent vector.
+    data = _moving_data()
+    data = replace(data, partitions=("development", "validation", "evaluation") * 4)
+    model, _, _ = train_autoencoder(data, tmp_path / "model.pt", dataset="toy")
+    quality = reconstruction_quality(data, model)
+    assert quality.model_mse < 0.5 * quality.flat_line_mse
+    with torch.inference_mode():
+        assert float(model(data.values)[:, 3:-3].std(dim=1).min()) > 0.3
+
+
+def test_held_out_runs_do_not_influence_training(tmp_path: Path) -> None:
+    data = _sequence_data()
+    corrupted = data.values.clone()
+    corrupted[8:] = 1e6
+    models = [
+        train_autoencoder(replace(data, values=values), tmp_path / f"{index}.pt", dataset="toy")
+        for index, values in enumerate((data.values, data.values, corrupted))
+    ]
+    reference = models[0][0].state_dict()
+    for model, history, _ in models[1:]:
+        assert history == models[0][1]
+        assert all(torch.equal(value, reference[k]) for k, value in model.state_dict().items())
+
+
+def test_each_run_has_one_reproducible_latent_vector(tmp_path: Path) -> None:
+    data = _sequence_data()
+    model, _, _ = train_autoencoder(data, tmp_path / "model.pt", dataset="toy")
+    loaded = load_checkpoint(tmp_path / "model.pt")[0]
+    table = extract_embeddings(data, model)
+    assert table.index.is_unique and tuple(table.index) == data.run_ids
+    assert feature_columns(table) == [f"latent_{index:02d}" for index in range(8)]
+    pd.testing.assert_frame_equal(table, extract_embeddings(data, loaded))
+
+
+@pytest.mark.parametrize("after_s", [6.0, 6.1, 6.2, 6.3])
+def test_every_sequence_length_is_restored(after_s: float) -> None:
+    config = SequenceConfig(after_s=after_s, kernel_size=5)
+    values = torch.zeros((2, config.input_length, 6))
+    assert ConvAutoencoder(config)(values).shape == values.shape
+
+
+def test_a_checkpoint_of_another_architecture_is_rejected(tmp_path: Path) -> None:
+    torch.save({"model_state": {}}, tmp_path / "old.pt")
+    with pytest.raises(ValueError, match="architecture version 1"):
+        load_checkpoint(tmp_path / "old.pt")
 
 
 def test_fixed_sequence_length() -> None:

@@ -35,9 +35,12 @@ larger than allowed.
 """
 
 import argparse
+import json
 import sys
+import tempfile
 import time
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -46,6 +49,7 @@ from numpy.typing import NDArray
 from pydantic import ValidationError
 
 from autotrace_ai.benchmarks.clustering import (
+    ClusteringBenchmark,
     benchmark_clustering,
     render_report,
     write_benchmark,
@@ -72,7 +76,7 @@ from autotrace_ai.faults.experiment import (
 from autotrace_ai.ground_truth.dataset import DatasetConfig, PlanStatus
 from autotrace_ai.ground_truth.faults import ExperimentSpec, FaultConfig, FaultType
 from autotrace_ai.ground_truth.reference import WorldState
-from autotrace_ai.hashing import model_hash
+from autotrace_ai.hashing import model_hash, sha256_hex
 from autotrace_ai.interfaces.blind import DrivingController
 from autotrace_ai.ml.assisted import assisted_feature_table
 from autotrace_ai.ml.clustering import (
@@ -386,7 +390,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="embedding clustering method (default: both)",
     )
     autoencoder_parser.add_argument(
-        "--epochs", type=int, default=50, help="maximum training epochs (default: 50)"
+        "--epochs",
+        type=int,
+        default=300,
+        help="maximum training epochs; training stops earlier once the validation loss "
+        "no longer improves (default: 300)",
     )
     autoencoder_parser.add_argument(
         "--latent-dim", type=int, default=24, help="latent dimensions (default: 24)"
@@ -395,7 +403,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--batch-size", type=int, default=64, help="training batch size (default: 64)"
     )
     autoencoder_parser.add_argument(
-        "--seed", type=int, default=0, help="reproducible training seed (default: 0)"
+        "--seeds",
+        type=int,
+        nargs="+",
+        default=[0, 1, 2],
+        help="training seeds; the report shows their mean and range. Checkpoint, embeddings, "
+        "plots and stored assignments come from the first (default: 0 1 2)",
     )
     autoencoder_parser.add_argument(
         "--checkpoint-dir",
@@ -1057,7 +1070,7 @@ def _cluster(args: argparse.Namespace) -> int:
 def _autoencoder(args: argparse.Namespace) -> int:
     try:
         from autotrace_ai.benchmarks.clustering import (
-            benchmark_embedding_clustering,
+            AutoencoderRun,
             benchmark_path,
             load_benchmark_json,
             render_autoencoder_report,
@@ -1067,12 +1080,12 @@ def _autoencoder(args: argparse.Namespace) -> int:
         from autotrace_ai.ml.autoencoder import (
             SequenceConfig,
             SequenceInputKind,
-            cluster_embeddings,
+            clustering_feature_set,
             extract_embeddings,
             prepare_sequences,
+            reconstruction_quality,
             train_autoencoder,
             write_embedding_result,
-            write_embedding_scatter,
             write_reconstruction_plot,
             write_training_loss,
         )
@@ -1112,8 +1125,9 @@ def _autoencoder(args: argparse.Namespace) -> int:
         if args.method == "both"
         else (ClusteringMethod(args.method),)
     )
-    autoencoder_benchmarks = []
-    runtime_metadata: dict[str, dict[str, float | int]] = {}
+    seeds = list(dict.fromkeys(args.seeds))
+    runs: list[AutoencoderRun] = []
+    config_hashes: dict[str, str] = {}
     args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
     for input_kind in input_kinds:
         if input_kind is SequenceInputKind.ASSISTED and not (args.store / "ground_truth").is_dir():
@@ -1122,52 +1136,70 @@ def _autoencoder(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return EXIT_INVALID_INPUT
+        kind = input_kind.value
         config = SequenceConfig(
             input_kind=input_kind,
             latent_dim=args.latent_dim,
             batch_size=args.batch_size,
             max_epochs=args.epochs,
-            seed=args.seed,
+            seed=seeds[0],
         )
-        print(f"autoencoder      : {input_kind.value}")
+        config_hashes[kind] = sha256_hex(json.dumps(config.to_dict(), sort_keys=True))
         loader = None
         if input_kind is SequenceInputKind.ASSISTED:
             grid = window_grid(config.period_s, config.before_s, config.after_s)
             loader = assisted_sequence_loader(args.store, config.channels, grid)
-        data = prepare_sequences(args.store, name, input_kind, config, assisted_loader=loader)
-        checkpoint = args.checkpoint_dir / f"{input_kind.value}.pt"
-        model, history, metadata = train_autoencoder(data, checkpoint, dataset=name)
-        runtime_metadata[input_kind.value] = {
-            "runtime_s": metadata.runtime_s,
-            "model_size_bytes": metadata.model_size_bytes,
-            "inference_ms_per_run": metadata.inference_ms_per_run,
-        }
-        embeddings = extract_embeddings(data, model)
-        embedding_path = args.checkpoint_dir / f"{input_kind.value}.embeddings.parquet"
-        embeddings.to_parquet(embedding_path, engine="pyarrow", index=True)
-        write_training_loss(history, args.plots / f"{input_kind.value}.loss.png")
-        write_reconstruction_plot(
-            data,
-            model,
-            metadata.evaluation_run_ids[0],
-            args.plots / f"{input_kind.value}.reconstruction.png",
-        )
+        prepared = prepare_sequences(args.store, name, input_kind, config, assisted_loader=loader)
+        feature_set = clustering_feature_set(input_kind)
+        by_method: dict[ClusteringMethod, dict[int, ClusteringBenchmark]] = {m: {} for m in methods}
+        for seed in seeds:
+            first = seed == seeds[0]
+            data = replace(prepared, config=replace(config, seed=seed))
+            with tempfile.TemporaryDirectory() as scratch:
+                folder = args.checkpoint_dir if first else Path(scratch)
+                model, history, metadata = train_autoencoder(
+                    data, folder / f"{kind}.pt", dataset=name
+                )
+            quality = reconstruction_quality(data, model)
+            print(
+                f"autoencoder      : {kind}, seed {seed}, {len(history.train_loss)} epochs, "
+                f"held-out error {quality.model_mse:.3f} (flat line {quality.flat_line_mse:.3f})"
+            )
+            embeddings = extract_embeddings(data, model)
+            if first:
+                embeddings.to_parquet(
+                    args.checkpoint_dir / f"{kind}.embeddings.parquet", engine="pyarrow", index=True
+                )
+                write_training_loss(history, args.plots / f"{kind}.loss.png")
+                write_reconstruction_plot(
+                    data,
+                    model,
+                    metadata.evaluation_run_ids[0],
+                    args.plots / f"{kind}.reconstruction.png",
+                )
+            for method in methods:
+                result = cluster_dataset(args.store, name, feature_set, method, embeddings)
+                by_method[method][seed] = benchmark_clustering(args.store, name, result)
+                if first:
+                    write_embedding_result(args.store, name, input_kind, method, result)
+                    write_pca_scatter(result, args.plots / f"{kind}-{method.value}.latent.png")
+            runs.append(
+                AutoencoderRun(
+                    input_kind=kind,
+                    seed=seed,
+                    epochs=len(history.train_loss),
+                    best_epoch=history.best_epoch,
+                    max_epochs=config.max_epochs,
+                    runtime_s=metadata.runtime_s,
+                    model_size_bytes=metadata.model_size_bytes,
+                    inference_ms_per_run=metadata.inference_ms_per_run,
+                    model_mse=quality.model_mse,
+                    flat_line_mse=quality.flat_line_mse,
+                    benchmarks=tuple(by_method[method][seed] for method in methods),
+                )
+            )
         for method in methods:
-            result = cluster_embeddings(
-                args.store,
-                name,
-                input_kind,
-                method,
-                embeddings,
-            )
-            write_embedding_result(args.store, name, input_kind, method, result)
-            benchmark = benchmark_embedding_clustering(args.store, name, result)
-            write_embedding_benchmark(args.store, name, input_kind.value, method, benchmark)
-            autoencoder_benchmarks.append(benchmark)
-            write_embedding_scatter(
-                result,
-                args.plots / f"{input_kind.value}-{method.value}.latent.png",
-            )
+            write_embedding_benchmark(args.store, name, kind, method, by_method[method])
     engineered = []
     paths = [
         benchmark_path(args.store, name, feature_set, method)
@@ -1180,9 +1212,16 @@ def _autoencoder(args: argparse.Namespace) -> int:
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(
         render_autoencoder_report(
-            tuple(autoencoder_benchmarks),
+            tuple(runs),
             tuple(engineered),
-            runtime_metadata,
+            dataset=name,
+            command=(
+                f"uv run --extra cpu autotrace-ai autoencoder --dataset {name} "
+                f"--input {args.input} --method {args.method} --epochs {args.epochs} "
+                f"--latent-dim {args.latent_dim} --batch-size {args.batch_size} "
+                f"--seeds {' '.join(str(seed) for seed in seeds)}"
+            ),
+            config_hashes=config_hashes,
         ),
         encoding="utf-8",
     )
