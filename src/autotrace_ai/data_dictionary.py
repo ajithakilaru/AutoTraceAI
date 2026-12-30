@@ -43,9 +43,11 @@ from autotrace_ai.ground_truth import (
     WorldState,
 )
 from autotrace_ai.ground_truth.investigation import HiddenSetup, InvestigationGroundTruth
+from autotrace_ai.ground_truth.minimization import MinimizationGroundTruth
 from autotrace_ai.ml.features import Availability, FeatureConfig, FeatureSet
 from autotrace_ai.ml.pipeline import FeatureTableManifest
 from autotrace_ai.schemas import (
+    AttemptOutcome,
     BaseScenario,
     ClusteringAssignment,
     ClusteringConfig,
@@ -74,6 +76,7 @@ from autotrace_ai.schemas import (
     ExecutionStatus,
     ExperimentMetadata,
     ExperimentPurpose,
+    FailureCriterion,
     FailureMode,
     FailureSignature,
     Finding,
@@ -87,6 +90,11 @@ from autotrace_ai.schemas import (
     InvestigationStrategy,
     InvestigationTermination,
     LaneChangeEvent,
+    MinimizationAttempt,
+    MinimizationConfig,
+    MinimizationPhase,
+    MinimizationResult,
+    MinimizationStatus,
     ObservedRun,
     PartitionContents,
     PartitionName,
@@ -98,6 +106,7 @@ from autotrace_ai.schemas import (
     SafetyMetric,
     SafetyRequirement,
     SamplingMethod,
+    ScenarioComplexity,
     ScenarioConfig,
     ScenarioEvent,
     ScenarioType,
@@ -110,6 +119,7 @@ from autotrace_ai.schemas import (
     TelemetrySample,
     TerminationReason,
     TrafficActorConfig,
+    TriggerEvent,
     Unit,
     VehicleConfig,
     VehicleObservation,
@@ -157,6 +167,12 @@ PUBLIC_MODELS: Final[tuple[type[BaseModel], ...]] = (
     Finding,
     RunLink,
     InvestigationResult,
+    MinimizationConfig,
+    TriggerEvent,
+    FailureCriterion,
+    ScenarioComplexity,
+    MinimizationAttempt,
+    MinimizationResult,
     FeatureConfig,
     FeatureTableManifest,
     ClusteringConfig,
@@ -190,6 +206,7 @@ PRIVATE_MODELS: Final[tuple[type[BaseModel], ...]] = (
     DatasetGroundTruth,
     HiddenSetup,
     InvestigationGroundTruth,
+    MinimizationGroundTruth,
 )
 
 ENUMS: Final[tuple[type[Enum], ...]] = (
@@ -218,6 +235,9 @@ ENUMS: Final[tuple[type[Enum], ...]] = (
     Conclusion,
     InvestigationStrategy,
     InvestigationTermination,
+    MinimizationPhase,
+    AttemptOutcome,
+    MinimizationStatus,
     RunRole,
     PlanStatus,
     FeatureSet,
@@ -373,6 +393,10 @@ Beyond the per-field ranges in the tables, these rules are checked:
 - **MetricValue**: a value is present exactly for the statuses `valid` and
   `lower_bound`.
 - **SafetyMetrics**: a collision time is present exactly when there is a collision.
+- **MinimizationAttempt**: reasons are present exactly if the attempt was not accepted, and
+  a run exactly if the candidate was valid.
+- **MinimizationResult**: the accepted attempts lead from the original to the minimized
+  scenario, and the complexities and the status follow from the scenarios and attempts.
 - **SafetyEvaluation**: the verdict is `fail` exactly when a requirement is violated;
   `pass` needs metrics, at least one requirement and every requirement satisfied;
   `invalid` needs a reason; the first violation time is the earliest of the results.

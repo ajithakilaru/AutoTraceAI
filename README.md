@@ -18,10 +18,9 @@ regression tests.
 > Telemetry storage and feature engineering are implemented. An unsupervised
 > clustering benchmark compares K-Means and HDBSCAN over restricted and
 > simulator-assisted features, and failed runs get a ranked list of failure
-> hypotheses, which counterfactual simulation can support or reject. Scenario
-> minimization, regression test generation, the agent workflow and the dashboard are
-> not implemented yet. See the
-> [roadmap](docs/roadmap.md).
+> hypotheses, which counterfactual simulation can support or reject. Failing scenarios
+> can be minimized. Regression test generation, the agent workflow and the dashboard
+> are not implemented yet. See the [roadmap](docs/roadmap.md).
 
 > **Simulation only.** The controllers in this project exist to produce interesting
 > failures in a simulator. They are not production driving software and must not be
@@ -123,6 +122,11 @@ of all other runs are used only to score the diagnosis afterwards.
   order 3.03. On scenario types it was not trained on, it loses to a simple rule, and its
   training is repaid only after thousands of failures. See
   [docs/strategy_benchmark.md](docs/strategy_benchmark.md).
+- **Scenario minimization.** `autotrace-ai minimize` removes traffic, events and configuration
+  by delta debugging while the same requirements are violated with the same vehicle after the
+  same event. In the demonstration a scenario with 9 traffic vehicles shrinks to 1, and one
+  with 8 to the 2 that the failure needs. See [docs/minimization.md](docs/minimization.md) and
+  the [demonstration](docs/minimization_demo.md).
 
 ```bash
 uv run autotrace-ai simulate configs/scenarios/emergency_braking.json --plot data/plots/emergency_braking.png
@@ -135,6 +139,7 @@ uv run autotrace-ai dataset-summary --validate --deep
 uv run autotrace-ai extract-features --dataset initial_v1 --assisted
 uv run autotrace-ai cluster --store data/store --dataset large_v1 --feature-set both --method both
 uv run autotrace-ai investigate configs/scenarios/stop_and_go.json --fault configs/faults/distance_observation_bias.json
+uv run autotrace-ai minimize configs/scenarios/stop_and_go_traffic.json --fault configs/faults/distance_observation_bias.json
 uv run autotrace-ai train-diagnosis --dataset large_v1
 uv run autotrace-ai diagnose --dataset large_v1
 uv run autotrace-ai score-diagnosis --dataset large_v1

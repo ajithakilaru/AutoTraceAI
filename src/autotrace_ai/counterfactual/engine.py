@@ -131,7 +131,7 @@ def investigation_id(original: RunSummary, config: InvestigationConfig) -> str:
     return "inv-" + sha256_hex(":".join(str(part) for part in parts))[:12]
 
 
-def _check_isolation(
+def check_isolation(
     scenario: ScenarioConfig, original: SimulationResult, run: ObservedRun, run_id: str
 ) -> None:
     """Check that a run is the requested scenario on the same software as the original.
@@ -205,7 +205,7 @@ class _Ledger:
                 raise _BudgetExhaustedError
             run_id = f"{self.investigation_id}-r{number:02}"
             run = self.simulator.run(scenario, restored, run_id=run_id)
-            _check_isolation(scenario, self.original, run, run_id)
+            check_isolation(scenario, self.original, run, run_id)
             self._known[key] = run_id
             self.runs[run_id] = run
             self.scenarios[run_id] = scenario

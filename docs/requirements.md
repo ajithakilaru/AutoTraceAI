@@ -178,6 +178,8 @@ The system shall reduce a failing scenario to a smaller scenario that still fail
   disappear, or the result is marked as not fully minimized with the reason.
 - AC3: Minimization stops within a configured budget of simulation runs.
 
+Met by `autotrace-ai minimize`; the rules are in [minimization.md](minimization.md).
+
 ### FR-10 Regression test generation (Phase 11)
 
 The system shall generate a regression test from a minimized scenario.

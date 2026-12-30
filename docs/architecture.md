@@ -72,7 +72,7 @@ from the ego's own measurements.
 | `training` | Trains the supervised diagnosis model on the fault labels of development failures; refuses labels of other partitions. Trains the order of counterfactual tests on outcomes of development investigations, without labels. | 8 part B (done) |
 | `diagnosis` | Ranked hypotheses for failed runs from the restricted features, by a stored model and by a label-free baseline. Blind. | 8 part B (done) |
 | `counterfactual` | Blind investigation engine: hypotheses from telemetry, component repairs, evidence, findings, strategies and the public report. Reaches the simulator only through `interfaces.blind.CounterfactualSimulator`. | 9 (done) |
-| `minimization` | Reduce a failing scenario to a minimal reproducer. | 10 |
+| `minimization` | Blind reduction of a failing scenario by delta debugging: rules and dependencies, failure predicate, search, optional rounding and report. Uses the same protocol as `counterfactual`. | 10 (done) |
 | `regression` | Emit a pytest test and scenario file. | 11 |
 | `agents` | LangGraph workflow and typed tools; deterministic fallback policy; reports. | 12 |
 | `dashboard` | Streamlit and Plotly views over stored results. | 13 |
@@ -168,7 +168,9 @@ requester gets (see [faults.md](faults.md#component-interventions)). The blind e
 `CounterfactualSimulator.run(scenario, intervention, run_id)` and receives an `ObservedRun`:
 public telemetry, verdict and failure signature. `faults.counterfactual.HiddenRunSimulator`
 implements it and keeps the hidden setup and the true metrics to itself (see
-[counterfactual.md](counterfactual.md)).
+[counterfactual.md](counterfactual.md)). Minimization uses the same simulator with an empty
+intervention and changes only the scenario; `faults.minimization` runs and stores it (see
+[minimization.md](minimization.md)).
 
 ## One control step
 

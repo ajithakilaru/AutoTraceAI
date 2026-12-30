@@ -339,8 +339,17 @@ Details in [datasets.md](datasets.md).
 
 ## Scenario minimization
 
-- Minimization finds a locally minimal scenario within a run budget. It does not
-  guarantee the globally smallest one.
+- Minimization finds a scenario that is 1-minimal under the implemented reduction rules, if
+  the budget suffices. It does not guarantee the globally smallest one: elements that can only
+  go together may be missed.
+- Protected elements and the scenario-type rules can keep an element that the failure does not
+  need, such as the drive-off after a collision in `stop_and_go`.
+- "The same failure" is defined by the public failure signature and a timing tolerance of
+  0.5 s, a project-specific research assumption. It does not show that the mechanism behind the
+  failure is the same.
+- The complexity measure counts elements without weights.
+- Scripted traffic does not react to other vehicles. With reactive traffic, removing one actor
+  could change the behaviour of others, and the search would need more simulations.
 
 ## Agent and LLM
 
