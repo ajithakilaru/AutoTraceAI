@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "name": "acc_v1_1_centre_gap",
+  "description": "Intentional synthetic defect: the gap is measured between vehicle centres, so it is too large by half of both vehicle lengths.",
+  "pipeline": "configurable",
+  "gap_method": "centre_to_centre",
+  "relative_speed_window_steps": 1,
+  "brake_queue_steps": 0
+}

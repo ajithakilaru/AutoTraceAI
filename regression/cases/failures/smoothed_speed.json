@@ -1,0 +1,191 @@
+{
+  "schema_version": 1,
+  "name": "smoothed_speed",
+  "description": "Relative speed sensing: a 4 s average lags behind a braking lead, so the ego brakes late.",
+  "kind": "failure",
+  "scenario": {
+    "schema_version": 1,
+    "name": "emergency_braking_traffic_min",
+    "description": "Reduced from emergency_braking_traffic (19ffeaecfe70) by min-8c4c1e6de69f.",
+    "scenario_type": "emergency_braking",
+    "lane_count": 1,
+    "lane_width_m": 3.5,
+    "ego": {
+      "length_m": 5.0,
+      "width_m": 2.0,
+      "max_speed_mps": 50.0,
+      "max_acceleration_mps2": 3.0,
+      "max_deceleration_mps2": 9.0,
+      "initial_position_m": 10.0,
+      "initial_lane_index": 0,
+      "initial_speed_mps": 30.0
+    },
+    "actors": [
+      {
+        "actor_id": "lead",
+        "vehicle": {
+          "length_m": 5.0,
+          "width_m": 2.0,
+          "max_speed_mps": 50.0,
+          "max_acceleration_mps2": 3.0,
+          "max_deceleration_mps2": 9.0,
+          "initial_position_m": 70.0,
+          "initial_lane_index": 0,
+          "initial_speed_mps": 30.0
+        },
+        "background": false
+      }
+    ],
+    "events": [
+      {
+        "actor_id": "lead",
+        "start_time_s": 5.0,
+        "event_type": "speed_change",
+        "target_speed_mps": 0.0,
+        "acceleration_mps2": 8.0
+      }
+    ],
+    "simulation": {
+      "duration_s": 9.5,
+      "time_step_s": 0.05,
+      "control_period_s": 0.1,
+      "seed": 42
+    },
+    "controller": {
+      "controller_type": "acc_aeb",
+      "desired_speed_mps": 30.0,
+      "parameters": {
+        "name": "v1_clean",
+        "time_headway_s": 1.8,
+        "standstill_distance_m": 4.0,
+        "speed_gain_per_s": 0.4,
+        "gap_gain_per_s2": 0.25,
+        "relative_speed_gain_per_s": 0.6,
+        "max_acceleration_mps2": 2.0,
+        "max_deceleration_mps2": 3.5,
+        "max_jerk_mps3": 2.5,
+        "standstill_speed_mps": 0.1,
+        "standstill_hold_deceleration_mps2": 1.0,
+        "drive_off_acceleration_mps2": 0.3,
+        "aeb_enabled": true,
+        "aeb_ttc_threshold_s": 1.5,
+        "aeb_trigger_deceleration_mps2": 5.0,
+        "aeb_deceleration_mps2": 8.0,
+        "aeb_min_closing_speed_mps": 0.5,
+        "aeb_distance_margin_m": 2.0
+      }
+    },
+    "safety_requirements": [
+      {
+        "requirement_id": "SR-001",
+        "description": "The ego shall not collide with any vehicle.",
+        "metric": "no_collision",
+        "threshold": null,
+        "unit": null
+      },
+      {
+        "requirement_id": "SR-002",
+        "description": "Time-to-collision shall stay at or above 1.5 s.",
+        "metric": "min_time_to_collision",
+        "threshold": 1.5,
+        "unit": "s"
+      },
+      {
+        "requirement_id": "SR-003",
+        "description": "The gap to the lead vehicle shall stay at or above 2 m.",
+        "metric": "min_distance",
+        "threshold": 2.0,
+        "unit": "m"
+      }
+    ]
+  },
+  "scenario_hash": "fb2f0e88ebacb153f8946cc982f012c368d3c90646728e7805ccc06d555fe372",
+  "seed": 42,
+  "recorded_system": {
+    "schema_version": 1,
+    "name": "acc_v1_1_smoothed_speed",
+    "description": "Intentional synthetic defect: the relative speed is averaged over 4 s and lags behind a braking lead.",
+    "pipeline": "configurable",
+    "gap_method": "bumper_to_bumper",
+    "relative_speed_window_steps": 40,
+    "brake_queue_steps": 0
+  },
+  "relevant_requirement_ids": [
+    "SR-002"
+  ],
+  "expected_signature": {
+    "schema_version": 1,
+    "run_id": "min-8c4c1e6de69f-r002",
+    "scenario_hash": "fb2f0e88ebacb153f8946cc982f012c368d3c90646728e7805ccc06d555fe372",
+    "scenario_type": "emergency_braking",
+    "failure_mode": "time_to_collision_violation",
+    "violated_requirement_ids": [
+      "SR-002"
+    ],
+    "first_violation_time_s": 8.5,
+    "affected_actor_id": "lead",
+    "ego_speed_at_violation_mps": 16.92548989558965,
+    "peak_deceleration_mps2": 8.000000000000007,
+    "event_pattern": [
+      {
+        "time_s": 0.0,
+        "kind": "controller_state",
+        "actor_id": null,
+        "detail": "following",
+        "requirement_id": null
+      },
+      {
+        "time_s": 3.6,
+        "kind": "controller_state",
+        "actor_id": null,
+        "detail": "free_driving",
+        "requirement_id": null
+      },
+      {
+        "time_s": 5.0,
+        "kind": "scenario_event",
+        "actor_id": "lead",
+        "detail": "speed_change",
+        "requirement_id": null
+      },
+      {
+        "time_s": 5.300000000000001,
+        "kind": "controller_state",
+        "actor_id": null,
+        "detail": "following",
+        "requirement_id": null
+      },
+      {
+        "time_s": 7.4,
+        "kind": "controller_state",
+        "actor_id": null,
+        "detail": "emergency_braking",
+        "requirement_id": null
+      },
+      {
+        "time_s": 7.4,
+        "kind": "aeb_activated",
+        "actor_id": null,
+        "detail": "",
+        "requirement_id": null
+      },
+      {
+        "time_s": 8.5,
+        "kind": "requirement_violation",
+        "actor_id": "lead",
+        "detail": "min_time_to_collision",
+        "requirement_id": "SR-002"
+      }
+    ]
+  },
+  "timing_tolerance_s": 0.5,
+  "simulator_name": "highway-env",
+  "simulator_version": "1.12.2",
+  "autotrace_version": "0.1.1",
+  "origin": {
+    "run_id": "min-8c4c1e6de69f-r002",
+    "original_run_id": "original",
+    "original_scenario_hash": "19ffeaecfe70737c9a852f8e57d224c63cf00da0f5227b40cbe532b8f2c311ff",
+    "minimization_id": "min-8c4c1e6de69f"
+  }
+}

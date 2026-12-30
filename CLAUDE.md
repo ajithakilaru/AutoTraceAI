@@ -34,6 +34,8 @@ uv run autotrace-ai investigate configs/scenarios/stop_and_go.json --fault confi
 uv run autotrace-ai investigate --store data/store --run <id>   # investigate a stored failed run (store is read-only)
 uv run python examples/counterfactual_demo.py docs/counterfactual_demo.md   # regenerate the demonstration (a test compares it)
 uv run autotrace-ai minimize configs/scenarios/stop_and_go_traffic.json --fault configs/faults/distance_observation_bias.json   # shrink a failing scenario into data/minimizations
+uv run autotrace-ai regression run   # corrected version against regression/cases; exit code 3 = not satisfied
+uv run pytest --cov   # tests with coverage, as in CI
 uv run python examples/minimization_demo.py docs/minimization_demo.md   # regenerate the demonstration (a test compares it)
 uv run autotrace-ai train-diagnosis --dataset large_v1   # reads development labels only
 uv run autotrace-ai diagnose --dataset large_v1   # blind; add --run <id> to print one run
@@ -92,6 +94,11 @@ never hard-code path separators.
   using the same protocol; `src/autotrace_ai/faults/minimization.py` is its execution side.
   The status rule lives in `schemas/minimization.py`: a claim of 1-minimality must follow
   from the recorded attempts. Never loosen the predicate to "it also fails".
+- `src/autotrace_ai/systems/`: versions of the driving software (`configs/systems/`), three
+  with an intentional defect. `src/autotrace_ai/regression/`: blind regression runner
+  (`docs/regression.md`); `src/autotrace_ai/faults/regression.py` is its execution side.
+  Definitions live in `regression/cases/`. Never edit one by hand or relax a requirement to
+  make a version pass; export it again and say why.
 - `src/autotrace_ai/benchmarks/`: offline scoring against hidden fault labels. Its results
   derive from labels, so they are stored in the ground-truth half only. The strategy
   benchmark (ADR-047) keeps its hidden evidence in `data/strategy_benchmark`. Never tune a

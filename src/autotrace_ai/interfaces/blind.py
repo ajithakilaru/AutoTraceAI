@@ -5,6 +5,7 @@ from typing import Protocol, runtime_checkable
 from autotrace_ai.schemas.intervention import Intervention
 from autotrace_ai.schemas.investigation import ObservedRun
 from autotrace_ai.schemas.scenario import ControllerConfig, ScenarioConfig
+from autotrace_ai.schemas.system import SystemVersion
 from autotrace_ai.schemas.telemetry import ControllerAction, ControllerStatus, VehicleObservation
 
 
@@ -55,6 +56,28 @@ class CounterfactualSimulator(Protocol):
         self, scenario: ScenarioConfig, intervention: Intervention, *, run_id: str
     ) -> ObservedRun:
         """Simulate ``scenario`` with the components of ``intervention`` nominal.
+
+        A simulation that fails gives an ``invalid`` run, never a substitute result.
+        """
+        ...
+
+
+@runtime_checkable
+class SystemRunner(Protocol):
+    """Runs a named version of the driving software for a regression test."""
+
+    @property
+    def simulator_name(self) -> str:
+        """Name of the simulator."""
+        ...
+
+    @property
+    def simulator_version(self) -> str:
+        """Version of the simulator."""
+        ...
+
+    def run(self, system: SystemVersion, scenario: ScenarioConfig, *, run_id: str) -> ObservedRun:
+        """Simulate ``scenario`` with ``system`` and judge all its requirements.
 
         A simulation that fails gives an ``invalid`` run, never a substitute result.
         """

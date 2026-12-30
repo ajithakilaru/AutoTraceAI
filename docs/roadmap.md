@@ -30,7 +30,7 @@ campaigns. Phases 8 to 15 keep their numbers (ADR-027).
 | 8 | Blind ML diagnosis | Complete |
 | 9 | Counterfactual validation | Complete (2026-12-30) |
 | 10 | Scenario minimization | Complete (2026-12-30) |
-| 11 | Regression test generation | Not started |
+| 11 | Regression test generation | Complete (2026-12-30) |
 | 12 | Agentic orchestration | Not started |
 | 13 | Dashboard | Not started |
 | 14 | Evaluation and release | Not started |
@@ -449,13 +449,20 @@ Requirements: FR-09. No new dependencies. See [minimization.md](minimization.md)
 Exit criteria: the minimized scenario reproduces the failure and is no larger than the
 original. Met; tests run the exported scenario again with the original defect.
 
-## Phase 11: Regression test generation
+## Phase 11: Regression test generation (complete)
 
-Requirements: FR-10.
+Requirements: FR-10. New development dependency: `pytest-cov`. See
+[regression.md](regression.md) and ADR-049.
 
-- Emit a pytest test and scenario file from a minimized scenario.
+- Versions of the driving software: a reference, three with an intentional synthetic defect in
+  their own code or configuration, and a corrected one.
+- `autotrace-ai regression export` turns a minimized failure or a passed scenario into a JSON
+  definition; `regression run` compares two versions, classifies each case and stores the result.
+- Three failure cases, one per initial defect type, and six nominal cases.
+- GitHub Actions for code quality, tests with coverage, deterministic simulations and
+  regression tests, with artifacts.
 
-Exit criteria: a generated test runs under `uv run pytest` and detects the failure.
+Exit criteria: a generated test runs under `uv run pytest` and detects the failure. Met.
 
 ## Phase 12: Agentic orchestration
 

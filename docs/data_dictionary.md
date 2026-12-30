@@ -142,6 +142,10 @@ Beyond the per-field ranges in the tables, these rules are checked:
   a run exactly if the candidate was valid.
 - **MinimizationResult**: the accepted attempts lead from the original to the minimized
   scenario, and the complexities and the status follow from the scenarios and attempts.
+- **SystemVersion**: the basic pipeline has no options.
+- **RegressionCase**: scenario hash, seed, signature and relevant requirements match the
+  scenario; a failure signature is present exactly for a failure case.
+- **RegressionComparison**: the outcome follows from the two runs, which are of one scenario.
 - **SafetyEvaluation**: the verdict is `fail` exactly when a requirement is violated;
   `pass` needs metrics, at least one requirement and every requirement satisfied;
   `invalid` needs a reason; the first violation time is the earliest of the results.
@@ -783,6 +787,86 @@ The public record of one minimization.
 | `numbers_complete` | bool or null | - | - | required | Whether every number was tried within the budget. Null if not requested. |
 | `status` | MinimizationStatus | - | - | required | What may be claimed about the result. |
 
+### SystemVersion
+
+One version of the simulation-only driving software.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version of this file. |
+| `name` | string | - | matches `^[a-z][a-z0-9_]{0,63}$` | required | Version name. Not part of the hash. |
+| `description` | string | - | length ≤ 500 | `""` | What is special. Not part of the hash. |
+| `pipeline` | Pipeline | - | - | required | Implementation used. |
+| `gap_method` | GapMethod | - | - | `"bumper_to_bumper"` | How the observed gap is computed. |
+| `relative_speed_window_steps` | int | - | ≥ 1, ≤ 100 | `1` | Control steps over which the relative speed is averaged. 1 is no smoothing. |
+| `brake_queue_steps` | int | - | ≥ 0, ≤ 100 | `0` | Control steps every brake command waits in a queue. 0 is no queue. |
+
+### RegressionCase
+
+A version-controlled regression test definition. It is complete in itself.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version of this file. |
+| `name` | string | - | matches `^[a-z][a-z0-9_]{0,63}$` | required | Name; also the file name. |
+| `description` | string | - | length ≤ 500 | `""` | What the case guards. |
+| `kind` | RegressionCaseKind | - | - | required | Failure or nominal case. |
+| `scenario` | ScenarioConfig | - | - | required | The scenario, controller tuning included. |
+| `scenario_hash` | string | - | matches `^[0-9a-f]{64}$` | required | Hash of the scenario, to detect any edit. |
+| `seed` | int | - | ≥ 0, ≤ 4294967295 | required | Seed of the run, as in the scenario. |
+| `recorded_system` | SystemVersion | - | - | required | Version that showed the recorded behaviour: defective for a failure case. |
+| `relevant_requirement_ids` | list of string | - | length ≥ 1 | required | Requirements the case is about: the violated ones for a failure case, all of the scenario's for a nominal case. Every requirement is always judged. |
+| `expected_signature` | FailureSignature or null | - | - | required | Failure the recorded version must show. Null for a nominal case. |
+| `timing_tolerance_s` | float | s | ≥ 0, ≤ 10 | `0.5` | Accepted shift in time of the failure. |
+| `simulator_name` | string | - | length ≥ 1, length ≤ 64 | required | Simulation backend. |
+| `simulator_version` | string | - | length ≥ 1, length ≤ 64 | required | Its version. Another one is not comparable. |
+| `autotrace_version` | string | - | length ≥ 1, length ≤ 64 | required | Package version that recorded the case. |
+| `origin` | RegressionOrigin | - | - | required | Where the case comes from. |
+
+### RegressionOrigin
+
+Where a case comes from.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `run_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Run whose behaviour is recorded in the case. |
+| `original_run_id` | string or null | - | - | `null` | The failed run before minimization. Null for nominal cases. |
+| `original_scenario_hash` | string or null | - | - | `null` | Scenario before minimization. Null for nominal cases. |
+| `minimization_id` | string or null | - | - | `null` | The minimization. Null for nominal cases. |
+
+### RegressionComparison
+
+One case, run with a baseline and a candidate version.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `case_name` | string | - | length ≥ 1, length ≤ 64 | required | The case. |
+| `case_kind` | RegressionCaseKind | - | - | required | Failure or nominal case. |
+| `scenario_hash` | string | - | matches `^[0-9a-f]{64}$` | required | Scenario that both versions ran. |
+| `relevant_requirement_ids` | list of string | - | length ≥ 1 | required | Requirements the case is about. |
+| `baseline_system` | SystemVersion | - | - | required | Version compared against. |
+| `candidate_system` | SystemVersion | - | - | required | Version under test. |
+| `baseline` | RunSummary | - | - | required | Run of the baseline. |
+| `candidate` | RunSummary | - | - | required | Run of the candidate. |
+| `recorded_behaviour_repeated` | bool or null | - | - | required | Whether the baseline showed the recorded failure or pass. Null if the baseline is not the recorded version, so nothing was expected of it. |
+| `problems` | list of string | - | - | `[]` | Why the runs cannot be compared, if so. |
+| `outcome` | RegressionOutcome | - | - | required | Follows from the two runs. |
+
+### RegressionReport
+
+Structured result of running a regression suite.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `report_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Follows from the cases, versions and software. |
+| `created_at_utc` | AwareDatetime | - | - | required | When the suite was started. |
+| `simulator_name` | string | - | length ≤ 64 | required | Simulation backend. |
+| `simulator_version` | string | - | length ≤ 64 | required | Its version. |
+| `autotrace_version` | string | - | length ≤ 64 | required | Package version. |
+| `simulations_used` | int | - | ≥ 1 | required | Simulations run. |
+| `comparisons` | list of RegressionComparison | - | length ≥ 1 | required | One comparison per case. |
+
 ### FeatureConfig
 
 Settings of the feature extraction. Part of the feature specification hash.
@@ -1211,6 +1295,7 @@ The private recipe of the run under investigation.
 | `intervention` | Intervention | - | - | `{"restore_nominal": []}` | Components that were already restored in the original run. |
 | `requirement_set` | RequirementSet or null | - | - | `null` | Requirements judged. Null for the scenario's own. |
 | `oracle` | SafetyEvaluationConfig | - | - | `{"schema_version": 1, "name": "eval_v1", "lateral_overlap_margin_m": 0.0, "ttc_min_closing_speed_mps": 0.1, "critical_ttc_s": 1.5, "headway_min_speed_mps": 1.0, "brake_stimulus_deceleration_mps2": 2.0, "brake_response_deceleration_mps2": 0.5}` | Settings of the safety oracle. |
+| `system` | SystemVersion or null | - | - | `null` | Version of the driving software. Null for the basic pipeline. |
 
 ### InvestigationGroundTruth
 
@@ -1403,6 +1488,30 @@ Values: `accepted`, `rejected_invalid`, `rejected_failure_changed`, `unresolved`
 What may be claimed about the size of the result. None claims a global minimum.
 
 Values: `one_minimal`, `locally_minimized`, `incomplete_budget`, `not_reproduced`
+
+### Pipeline
+
+Which implementation processes observations and commands.
+
+Values: `basic`, `configurable`
+
+### GapMethod
+
+How the gap to the lead is computed from the two vehicles.
+
+Values: `bumper_to_bumper`, `centre_to_centre`
+
+### RegressionCaseKind
+
+What a case guards.
+
+Values: `failure`, `nominal`
+
+### RegressionOutcome
+
+Result of comparing a candidate version with a baseline version on one case.
+
+Values: `fixed_failure`, `persistent_failure`, `new_regression`, `unchanged_pass`, `invalid_comparison`
 
 ### RunRole
 

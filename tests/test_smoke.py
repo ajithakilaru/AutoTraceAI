@@ -23,6 +23,7 @@ SUBPACKAGES = [
     "safety",
     "simulation",
     "storage",
+    "systems",
     "telemetry",
 ]
 

@@ -81,6 +81,7 @@ from autotrace_ai.schemas import (
     FailureSignature,
     Finding,
     FindingStatus,
+    GapMethod,
     Hypothesis,
     HypothesisKind,
     Intervention,
@@ -98,7 +99,14 @@ from autotrace_ai.schemas import (
     ObservedRun,
     PartitionContents,
     PartitionName,
+    Pipeline,
     RankedHypothesis,
+    RegressionCase,
+    RegressionCaseKind,
+    RegressionComparison,
+    RegressionOrigin,
+    RegressionOutcome,
+    RegressionReport,
     RequirementSet,
     RunLink,
     RunSummary,
@@ -115,6 +123,7 @@ from autotrace_ai.schemas import (
     SimulationConfig,
     SimulationResult,
     SpeedChangeEvent,
+    SystemVersion,
     TelemetryIndicator,
     TelemetrySample,
     TerminationReason,
@@ -173,6 +182,11 @@ PUBLIC_MODELS: Final[tuple[type[BaseModel], ...]] = (
     ScenarioComplexity,
     MinimizationAttempt,
     MinimizationResult,
+    SystemVersion,
+    RegressionCase,
+    RegressionOrigin,
+    RegressionComparison,
+    RegressionReport,
     FeatureConfig,
     FeatureTableManifest,
     ClusteringConfig,
@@ -238,6 +252,10 @@ ENUMS: Final[tuple[type[Enum], ...]] = (
     MinimizationPhase,
     AttemptOutcome,
     MinimizationStatus,
+    Pipeline,
+    GapMethod,
+    RegressionCaseKind,
+    RegressionOutcome,
     RunRole,
     PlanStatus,
     FeatureSet,
@@ -397,6 +415,10 @@ Beyond the per-field ranges in the tables, these rules are checked:
   a run exactly if the candidate was valid.
 - **MinimizationResult**: the accepted attempts lead from the original to the minimized
   scenario, and the complexities and the status follow from the scenarios and attempts.
+- **SystemVersion**: the basic pipeline has no options.
+- **RegressionCase**: scenario hash, seed, signature and relevant requirements match the
+  scenario; a failure signature is present exactly for a failure case.
+- **RegressionComparison**: the outcome follows from the two runs, which are of one scenario.
 - **SafetyEvaluation**: the verdict is `fail` exactly when a requirement is violated;
   `pass` needs metrics, at least one requirement and every requirement satisfied;
   `invalid` needs a reason; the first violation time is the earliest of the results.

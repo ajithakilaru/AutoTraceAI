@@ -19,7 +19,7 @@ regression tests.
 > clustering benchmark compares K-Means and HDBSCAN over restricted and
 > simulator-assisted features, and failed runs get a ranked list of failure
 > hypotheses, which counterfactual simulation can support or reject. Failing scenarios
-> can be minimized. Regression test generation, the agent workflow and the dashboard
+> can be minimized and turned into regression tests. The agent workflow and the dashboard
 > are not implemented yet. See the [roadmap](docs/roadmap.md).
 
 > **Simulation only.** The controllers in this project exist to produce interesting
@@ -127,6 +127,11 @@ of all other runs are used only to score the diagnosis afterwards.
   same event. In the demonstration a scenario with 9 traffic vehicles shrinks to 1, and one
   with 8 to the 2 that the failure needs. See [docs/minimization.md](docs/minimization.md) and
   the [demonstration](docs/minimization_demo.md).
+- **Regression tests.** `autotrace-ai regression` exports a minimized failure as a
+  version-controlled definition and compares two versions of the driving software. Three cases
+  reproduce intentional defects in the 1.1 versions and pass with 1.2; six nominal scenarios
+  still pass. GitHub Actions run the suite on Linux and Windows. This is not a safety
+  validation. See [docs/regression.md](docs/regression.md).
 
 ```bash
 uv run autotrace-ai simulate configs/scenarios/emergency_braking.json --plot data/plots/emergency_braking.png
@@ -140,6 +145,7 @@ uv run autotrace-ai extract-features --dataset initial_v1 --assisted
 uv run autotrace-ai cluster --store data/store --dataset large_v1 --feature-set both --method both
 uv run autotrace-ai investigate configs/scenarios/stop_and_go.json --fault configs/faults/distance_observation_bias.json
 uv run autotrace-ai minimize configs/scenarios/stop_and_go_traffic.json --fault configs/faults/distance_observation_bias.json
+uv run autotrace-ai regression run
 uv run autotrace-ai train-diagnosis --dataset large_v1
 uv run autotrace-ai diagnose --dataset large_v1
 uv run autotrace-ai score-diagnosis --dataset large_v1
@@ -174,6 +180,7 @@ uv run pytest           # tests
 uv run ruff check .     # lint
 uv run ruff format .    # format
 uv run mypy             # type check
+uv run pytest --cov     # tests with coverage, as in CI
 uv run python -m autotrace_ai.data_dictionary   # regenerate docs/data_dictionary.md
 ```
 
@@ -186,6 +193,7 @@ datasets/sample/    a small committed experiment store (18 runs)
 docs/               requirements, architecture, simulation, controllers, faults, safety
                     metrics, datasets, features, roadmap, limitations, decisions
 examples/           runnable examples
+regression/cases/   regression test definitions, failure and nominal
 notebooks/          executed exploratory notebooks (dataset, failures, features)
 src/autotrace_ai/   the package, one subpackage per responsibility
 tests/              pytest suite
@@ -203,6 +211,9 @@ tests/              pytest suite
 - [Datasets](docs/datasets.md): experiment store schema, dataset generation, partitions, measured results and storage estimates
 - [Features](docs/features.md): feature sets, exclusions, event windows, versioning, dataset findings and data-quality limits
 - [Feature catalog](docs/feature_catalog.md): every feature with unit, interpretation and availability outside simulation
+- [Counterfactual investigation](docs/counterfactual.md): method, evidence rules and limits
+- [Scenario minimization](docs/minimization.md): the failure predicate, reduction rules and claims
+- [Regression tests and CI](docs/regression.md): versions, cases, outcomes and GitHub Actions
 - [Roadmap](docs/roadmap.md): development phases and their status
 - [Limitations](docs/limitations.md): simulation assumptions and research limits
 - [Decisions](docs/decisions.md): architecture decision records

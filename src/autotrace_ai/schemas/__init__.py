@@ -75,6 +75,14 @@ from autotrace_ai.schemas.minimization import (
     ScenarioComplexity,
     TriggerEvent,
 )
+from autotrace_ai.schemas.regression import (
+    RegressionCase,
+    RegressionCaseKind,
+    RegressionComparison,
+    RegressionOrigin,
+    RegressionOutcome,
+    RegressionReport,
+)
 from autotrace_ai.schemas.safety import (
     RequirementSet,
     SafetyEvaluationConfig,
@@ -96,6 +104,7 @@ from autotrace_ai.schemas.scenario import (
     TrafficActorConfig,
     VehicleConfig,
 )
+from autotrace_ai.schemas.system import GapMethod, Pipeline, SystemVersion
 from autotrace_ai.schemas.telemetry import (
     ControllerAction,
     ControllerState,
@@ -147,6 +156,7 @@ __all__ = [
     "FailureSignature",
     "Finding",
     "FindingStatus",
+    "GapMethod",
     "Hypothesis",
     "HypothesisKind",
     "Intervention",
@@ -165,7 +175,14 @@ __all__ = [
     "ObservedRun",
     "PartitionContents",
     "PartitionName",
+    "Pipeline",
     "RankedHypothesis",
+    "RegressionCase",
+    "RegressionCaseKind",
+    "RegressionComparison",
+    "RegressionOrigin",
+    "RegressionOutcome",
+    "RegressionReport",
     "RequirementSet",
     "RunLink",
     "RunSummary",
@@ -183,6 +200,7 @@ __all__ = [
     "SimulationResult",
     "SpeedChangeEvent",
     "StrictModel",
+    "SystemVersion",
     "TelemetryIndicator",
     "TelemetrySample",
     "TerminationReason",

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "name": "acc_v1_2",
+  "description": "Corrected: bumper-to-bumper gap, no speed smoothing, no brake queue.",
+  "pipeline": "configurable",
+  "gap_method": "bumper_to_bumper",
+  "relative_speed_window_steps": 1,
+  "brake_queue_steps": 0
+}
