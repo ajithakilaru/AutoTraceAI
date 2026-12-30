@@ -907,3 +907,27 @@ Decision:
 Consequences: Every `ml` module except `ml.assisted` is checked as blind, and a test
 fails when a new one is not listed. Without PyTorch, `warn_unused_ignores` cannot hold
 for the autoencoder module, so unused ignore comments there go unreported.
+
+## ADR-042: Portable trigonometry for simulated states
+
+Date: 2026-12-30. Status: Accepted.
+
+Context: CI failed on Linux because the regenerated sample dataset differed from the
+committed one in all six cut-in runs, by one unit in the last place. Replaying the
+27,236 trigonometric calls of the three nominal runs on Linux gave another last digit in
+18 of them: 17 in the steering of scripted lane changes (`math.sin`, `math.cos`,
+`math.atan2`) and one in HighwayEnv's vehicle step (`numpy.cos`). Injecting the 17 values
+into a Windows run reproduced the first differing step and value of the CI failure.
+
+Decision:
+
+- `simulation.portable_math` implements the functions with basic IEEE 754 arithmetic,
+  after FDLIBM. The adapter uses it for every simulated state and repeats HighwayEnv's
+  `Vehicle.step` with it.
+- The exact comparison stays; no tolerance is introduced.
+- The package version becomes 0.1.1, because equal run keys must mean equal runs
+  (ADR-035). The sample dataset and the two cut-in golden runs were regenerated.
+
+Consequences: Datasets generated with 0.1.0 keep their identifiers and are never mixed
+with new runs. `Vehicle.step` is now copied code: a contract test compares it with the
+installed HighwayEnv. A test pins the exact bits of the functions on both CI platforms.

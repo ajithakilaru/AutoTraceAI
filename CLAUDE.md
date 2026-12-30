@@ -112,6 +112,10 @@ never hard-code path separators.
 
 - Every run must be reproducible from its scenario hash, which covers the seed, and its
   dependency versions. Record both with each run.
+- Never use `math` or numpy trigonometry in code that feeds a simulated state: use
+  `simulation/portable_math.py`, which gives the same bits on every platform (ADR-042).
+- A change that alters simulated behaviour, even in the last digit, needs a package
+  version bump, because equal run keys must mean equal runs (ADR-035).
 - Take randomness only from generators seeded from the run seed. Never use global or
   unseeded random state.
 

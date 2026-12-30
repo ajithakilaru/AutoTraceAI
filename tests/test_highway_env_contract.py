@@ -25,7 +25,7 @@ from highway_env.vehicle.graphics import VehicleGraphics
 from highway_env.vehicle.kinematics import Vehicle
 
 from autotrace_ai.schemas import load_scenario
-from autotrace_ai.simulation.highway_env_backend import _ScenarioEnv
+from autotrace_ai.simulation.highway_env_backend import _AutoTraceVehicle, _ScenarioEnv
 from tests.conftest import REPO_ROOT, SCENARIO_DIR
 
 
@@ -153,6 +153,30 @@ def test_vehicle_step_integrates_the_action_dictionary() -> None:
     # Explicit Euler: position advances with the old speed, then speed is updated.
     assert float(vehicle.position[0]) == pytest.approx(5.0)
     assert vehicle.speed == pytest.approx(11.0)
+
+
+@pytest.mark.parametrize("steering_rad", [-0.6, -0.02, 0.0, 0.3])
+@pytest.mark.parametrize("speed_mps", [12.0, 44.0])  # 44 m/s exceeds the speed limit
+def test_the_adapter_step_equals_the_stock_vehicle_step(
+    steering_rad: float, speed_mps: float
+) -> None:
+    # The adapter repeats Vehicle.step with portable trigonometry. A change of the stock
+    # kinematic model must show up here.
+    config = load_scenario(SCENARIO_DIR / "cut_in.json").ego
+    ours = _AutoTraceVehicle(_straight_road(), "ego", config, 0.0)
+    stock = Vehicle(_straight_road(), ours.position.copy(), heading=0.0, speed=speed_mps)
+    ours.speed = speed_mps
+    stock.LENGTH, stock.MAX_SPEED = ours.LENGTH, ours.MAX_SPEED
+    for index in range(20):
+        for vehicle in (ours, stock):
+            vehicle.action = {"acceleration": 1.5, "steering": steering_rad}
+            if index == 10:
+                vehicle.impact = np.array([0.1, -0.2])
+            vehicle.step(0.05)
+    assert ours.crashed and stock.crashed
+    assert ours.position == pytest.approx(stock.position, rel=1e-12, abs=1e-12)
+    assert ours.heading == pytest.approx(stock.heading, rel=1e-12, abs=1e-12)
+    assert ours.speed == pytest.approx(stock.speed, rel=1e-12)
 
 
 def test_vehicle_speed_limit_is_read_from_the_instance() -> None:

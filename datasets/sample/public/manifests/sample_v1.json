@@ -2,8 +2,8 @@
   "schema_version": 1,
   "name": "sample_v1",
   "description": "Small reproducible sample: one base scenario per partition and scenario type, one nominal and one faulty run each.",
-  "created_at_utc": "2026-12-17T15:21:10.815684Z",
-  "autotrace_version": "0.1.0",
+  "created_at_utc": "2026-12-30T11:01:48.437923Z",
+  "autotrace_version": "0.1.1",
   "simulator_name": "highway-env",
   "simulator_version": "1.12.2",
   "oracle_config_name": "eval_v1",
@@ -18,12 +18,12 @@
         "sg_99b805e5da65"
       ],
       "run_ids": [
-        "r019a74969804def4e7c6",
-        "r99d9e0d4c4be1c07472f",
-        "ra5793facb6667861bc83",
-        "rba42023a12f229eb5075",
-        "red4aa22e42da49839b9d",
-        "rf54c343d5ae94109a43c"
+        "r0d12b94ed0eec877dbf7",
+        "r16e97b0a2fb8f2de5dd4",
+        "r4c9cc2e2d1899717709f",
+        "r6b20499d07d4d5ee582e",
+        "rc3dc65a66037868a46b1",
+        "rd8b8fd7bcb80f9cd8aec"
       ]
     },
     "validation": {
@@ -33,12 +33,12 @@
         "sg_c57ae3d5e90f"
       ],
       "run_ids": [
-        "r4ec1b21329d7bf2367fb",
-        "r60596ed00aa559df1fe4",
-        "r7b6cf573990bedfb82b2",
-        "r800fe0af1b218df2a2ac",
-        "rcf3126141934233aba06",
-        "reb8dd8d124f910dc891d"
+        "r065b45186dbf338bceae",
+        "r3c77865be7777892ba94",
+        "r412b6a18aefda4986073",
+        "rb17f8d06da660b6438de",
+        "rcc5cde321ceb0509326f",
+        "rd72e26fc184b40efe884"
       ]
     },
     "evaluation": {
@@ -48,12 +48,12 @@
         "sg_8101c0f8c90f"
       ],
       "run_ids": [
-        "r017acc30db2d9655a60e",
-        "r2e1f9e18930d5ecb006a",
-        "r2e46f59a5337e3934d91",
-        "r3c8fcdd000209ccdf1f0",
-        "raa0efbc4a96203cdb1fc",
-        "rc646a3db09940acd1bc8"
+        "r0006717a152a3ffbee58",
+        "r08446d99f3c43f7dd5cd",
+        "r4c4d1158c24c05d85cd2",
+        "r8128471c5ffecf6f28da",
+        "r96a20eaf69503a5e928d",
+        "re356cf6bb433486f5525"
       ]
     }
   }

@@ -317,6 +317,15 @@ Details in [datasets.md](datasets.md).
   (x86-64) in CI. Other CPU architectures, other dependency versions and scenarios
   outside the golden set are not checked; there, floating-point differences in maths
   libraries could cause small deviations.
+- Until version 0.1.1 the trigonometry of lane changes depended on the platform, so cut-in
+  traces could differ in the last digit between Windows and Linux (ADR-042). The datasets
+  `initial_v1` and `large_v1`, and every number reported from them, were generated with
+  version 0.1.0 on Windows and have not been regenerated. In the regenerated sample the
+  change is at most 2.3e-16 in any recorded value, and no verdict changed.
+- Collision checks still use HighwayEnv's own numpy trigonometry. They decide only whether
+  two vehicles touch; a platform difference would need a contact within rounding error.
+  The safety metrics use the C library for the footprint of a rotated vehicle, so a stored
+  clearance can differ in its last digit between platforms.
 - The golden check compares exact bits. A future dependency or platform that differs only
   in the last digit of a float fails it, by design; such a difference must be
   investigated and accepted explicitly, not absorbed by a tolerance.

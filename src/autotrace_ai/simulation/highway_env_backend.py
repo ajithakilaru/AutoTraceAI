@@ -55,6 +55,7 @@ from autotrace_ai.schemas.scenario import (
     VehicleConfig,
 )
 from autotrace_ai.schemas.telemetry import ControllerAction
+from autotrace_ai.simulation import portable_math
 from autotrace_ai.simulation.errors import SimulationError
 
 BACKEND_NAME: Final = "highway-env"
@@ -85,13 +86,14 @@ ACTOR_COLOR: Final = (100, 200, 255)
 
 def _wrap_angle(angle_rad: float) -> float:
     """Return ``angle_rad`` wrapped to [-pi, pi]."""
-    return math.atan2(math.sin(angle_rad), math.cos(angle_rad))
+    return portable_math.atan2(portable_math.sin(angle_rad), portable_math.cos(angle_rad))
 
 
 class _AutoTraceVehicle(Vehicle):  # type: ignore[misc]
     """A HighwayEnv kinematic vehicle with scenario geometry, speed limit and a zero-speed floor."""
 
     speed: float  # set by HighwayEnv; declared because HighwayEnv has no type information
+    impact: np.ndarray | None  # likewise; the displacement of a collision
 
     def __init__(self, road: Road, actor_id: str, config: VehicleConfig, lane_y_m: float) -> None:
         super().__init__(
@@ -112,8 +114,23 @@ class _AutoTraceVehicle(Vehicle):  # type: ignore[misc]
         return None if self.crashed else self._display_color
 
     def step(self, dt: float) -> None:
-        """Integrate one physics step, then floor the speed at zero (no reversing)."""
-        super().step(dt)
+        """Integrate one physics step, then floor the speed at zero (no reversing).
+
+        This is ``Vehicle.step`` of HighwayEnv with portable trigonometry in place of
+        numpy's, whose last digit depends on the platform and the processor.
+        """
+        self.clip_actions()
+        slip_rad = portable_math.atan(0.5 * portable_math.tan(self.action["steering"]))
+        course_rad = float(self.heading) + slip_rad
+        direction = np.array([portable_math.cos(course_rad), portable_math.sin(course_rad)])
+        self.position += self.speed * direction * dt
+        if self.impact is not None:
+            self.position += self.impact
+            self.crashed = True
+            self.impact = None
+        self.heading += self.speed * portable_math.sin(slip_rad) / (self.LENGTH / 2) * dt
+        self.speed += self.action["acceleration"] * dt
+        self.on_state_update()
         if self.speed < 0.0:
             self.speed = 0.0
 
@@ -179,12 +196,15 @@ class _ScriptedActor(_AutoTraceVehicle):
             end_y_m = event.target_lane_index * self._lane_width_m
             progress = min(1.0, (time_s - event.start_time_s) / event.duration_s)
             # Smooth (raised-cosine) lateral profile with zero lateral speed at both ends.
-            y_ref_m = start_y_m + (end_y_m - start_y_m) * (1.0 - math.cos(math.pi * progress)) / 2
+            y_ref_m = (
+                start_y_m
+                + (end_y_m - start_y_m) * (1.0 - portable_math.cos(math.pi * progress)) / 2
+            )
             vy_ref_mps = (
                 (end_y_m - start_y_m)
                 * math.pi
                 / (2.0 * event.duration_s)
-                * math.sin(math.pi * progress)
+                * portable_math.sin(math.pi * progress)
             )
             lane = event.target_lane_index
         return y_ref_m, vy_ref_mps
@@ -196,7 +216,7 @@ class _ScriptedActor(_AutoTraceVehicle):
         vy_desired_mps = vy_ref_mps + _KP_LATERAL_PER_S * (y_ref_m - float(self.position[1]))
         heading_ref_rad = float(
             np.clip(
-                math.atan2(vy_desired_mps, self.speed),
+                portable_math.atan2(vy_desired_mps, self.speed),
                 -_MAX_ACTOR_HEADING_RAD,
                 _MAX_ACTOR_HEADING_RAD,
             )
@@ -205,7 +225,7 @@ class _ScriptedActor(_AutoTraceVehicle):
         # Invert HighwayEnv's bicycle model:
         # yaw_rate = v sin(beta) / (L / 2) and tan(beta) = tan(delta) / 2.
         sin_beta = float(np.clip(yaw_rate_rad_per_s * (self.LENGTH / 2) / self.speed, -1.0, 1.0))
-        steering_rad = math.atan(2.0 * math.tan(math.asin(sin_beta)))
+        steering_rad = portable_math.atan(2.0 * portable_math.tan(portable_math.asin(sin_beta)))
         return float(np.clip(steering_rad, -_MAX_ACTOR_STEERING_RAD, _MAX_ACTOR_STEERING_RAD))
 
 
@@ -506,7 +526,7 @@ def _normalise(value: float, low: float, high: float) -> float:
 
 def _along_road_speed(vehicle: Any) -> float:
     """Return the vehicle's velocity component along the road (+x), floored at zero."""
-    return max(0.0, float(vehicle.speed) * math.cos(float(vehicle.heading)))
+    return max(0.0, float(vehicle.speed) * portable_math.cos(float(vehicle.heading)))
 
 
 def _actor_state(vehicle: Any, speed_mps: float, acceleration_mps2: float) -> ActorState:
