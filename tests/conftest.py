@@ -14,7 +14,14 @@ TRAFFIC_SCENARIO_NAMES = ["emergency_braking_traffic", "cut_in_traffic"]
 """Example scenarios with background traffic, built with the scenario builders."""
 NOMINAL_FAILURE_SCENARIO_NAMES = ["cut_in_close"]
 """Example scenarios in which the nominal controller collides, without any fault."""
-ALL_SCENARIO_NAMES = SCENARIO_NAMES + TRAFFIC_SCENARIO_NAMES + NOMINAL_FAILURE_SCENARIO_NAMES
+MINIMIZATION_SCENARIO_NAMES = ["stop_and_go_traffic", "cut_in_dense_traffic"]
+"""Scenarios with much optional traffic, for the scenario minimization."""
+ALL_SCENARIO_NAMES = (
+    SCENARIO_NAMES
+    + TRAFFIC_SCENARIO_NAMES
+    + NOMINAL_FAILURE_SCENARIO_NAMES
+    + MINIMIZATION_SCENARIO_NAMES
+)
 
 FAULT_NAMES = [
     "nominal",

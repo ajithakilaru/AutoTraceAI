@@ -7,6 +7,7 @@ oracle's evaluations, which contain true distances and speeds, for the operator 
 after the investigation. The engine is typed against the protocol and never sees them.
 """
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
@@ -76,6 +77,9 @@ class HiddenRunSimulator:
         injector.reset(setup.faults[0], scenario, restored)
         try:
             require_feasible(scenario)
+            # A shortened scenario could end before a late fault starts to act.
+            if any(f.activation_time_s >= scenario.simulation.duration_s for f in setup.faults):
+                raise SimulationError("the scenario is too short for the setup")
             outcome = run_scenario(
                 scenario,
                 self._backend,
@@ -233,31 +237,23 @@ def investigation_dir(output: Path, result: InvestigationResult) -> Path:
     return output / result.investigation_id
 
 
-def save_investigation(
-    output: Path,
-    outcome: InvestigationOutcome,
-    original: ObservedRun,
-    hidden: InvestigationGroundTruth,
-) -> Path:
-    """Write an investigation to its own folder, laid out like an experiment store.
-
-    The public half gets the JSON record, the Markdown report, and the telemetry and catalog
-    entries of the original (a copy) and every derived run. The ground-truth half gets the
-    hidden setup and the true metrics. The store the original came from is not touched.
-    """
-    result = outcome.result
-    root = investigation_dir(output, result)
-    layout = StoreLayout(root)
-    runs = {result.original.run_id: original, **outcome.runs}
-    scenarios = {result.original.run_id: hidden.setup.scenario, **outcome.scenarios}
-    repairs = {e.counterfactual_run_id: e.intervention for e in result.experiments}
+def write_runs(
+    root: Path,
+    setup: HiddenSetup,
+    runs: Mapping[str, ObservedRun],
+    scenarios: Mapping[str, ScenarioConfig],
+    interventions: Mapping[str, Intervention] | None = None,
+) -> None:
+    """Write runs, the original first, to the public half of a store below ``root``."""
+    repairs = interventions or {}
+    original = next(iter(runs.values()))
+    assert original.result is not None  # only failed, executed runs are looked into
     with PublicStore(root) as public:
-        public.ensure_settings(hidden.setup.oracle, hidden.setup.requirement_set)
+        public.ensure_settings(setup.oracle, setup.requirement_set)
         for run_id, run in runs.items():
             scenario = scenarios[run_id]
             public.put_scenario(scenario)
             if run.result is None:
-                assert original.result is not None  # only failed, executed runs are investigated
                 metadata = experiment_metadata(
                     scenario,
                     run_id=run_id,
@@ -284,6 +280,35 @@ def save_investigation(
             )
             if run.signature is not None:
                 public.put_signature(run.signature)
+
+
+def save_investigation(
+    output: Path,
+    outcome: InvestigationOutcome,
+    original: ObservedRun,
+    hidden: InvestigationGroundTruth,
+) -> Path:
+    """Write an investigation to its own folder, laid out like an experiment store.
+
+    The public half gets the JSON record, the Markdown report, and the telemetry and catalog
+    entries of the original (a copy) and every derived run. The ground-truth half gets the
+    hidden setup and the true metrics. The store the original came from is not touched.
+    """
+    result = outcome.result
+    root = investigation_dir(output, result)
+    layout = StoreLayout(root)
+    write_runs(
+        root,
+        hidden.setup,
+        {result.original.run_id: original, **outcome.runs},
+        {result.original.run_id: hidden.setup.scenario, **outcome.scenarios},
+        {
+            e.counterfactual_run_id: e.intervention
+            for e in result.experiments
+            if e.counterfactual_run_id is not None
+        },
+    )
+    with PublicStore(root) as public:
         for experiment in result.experiments:
             public.put_counterfactual_experiment(experiment)
         for hypothesis, finding in zip(result.hypotheses, result.findings, strict=True):

@@ -1,4 +1,6 @@
-"""Reduction of failure-inducing scenarios to minimal reproducers.
+"""Reduction of failure-inducing scenarios to minimal reproducers (``docs/minimization.md``).
 
-Not implemented yet: planned for roadmap phase 10 (see ``docs/roadmap.md``).
+Blind: the engine asks for runs through
+:class:`~autotrace_ai.interfaces.blind.CounterfactualSimulator` and never learns which defect
+the vehicle under test has.
 """

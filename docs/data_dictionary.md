@@ -138,6 +138,10 @@ Beyond the per-field ranges in the tables, these rules are checked:
 - **MetricValue**: a value is present exactly for the statuses `valid` and
   `lower_bound`.
 - **SafetyMetrics**: a collision time is present exactly when there is a collision.
+- **MinimizationAttempt**: reasons are present exactly if the attempt was not accepted, and
+  a run exactly if the candidate was valid.
+- **MinimizationResult**: the accepted attempts lead from the original to the minimized
+  scenario, and the complexities and the status follow from the scenarios and attempts.
 - **SafetyEvaluation**: the verdict is `fail` exactly when a requirement is violated;
   `pass` needs metrics, at least one requirement and every requirement satisfied;
   `invalid` needs a reason; the first violation time is the earliest of the results.
@@ -687,6 +691,98 @@ The complete public record of an investigation. Contains no hidden information.
 | `conclusion` | Conclusion | - | - | required | Overall outcome. |
 | `ambiguities` | list of string | - | - | `[]` | What the evidence leaves open, in words. |
 
+### MinimizationConfig
+
+Settings of a minimization. The defaults are project-specific research assumptions.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `max_simulations` | int | - | ≥ 1, ≤ 1000 | `100` | Most simulations to run in total, the reproduction included. |
+| `timing_tolerance_s` | float | s | ≥ 0, ≤ 10 | `0.5` | Largest accepted shift of the triggering event and of the delay from it to the violation. |
+| `trailing_margin_s` | float | s | ≥ 0, ≤ 30 | `1.0` | Simulated time to keep after the last violation of the original. |
+| `simplify_numbers` | bool | - | - | `false` | Whether to round numerical parameters after the structural reduction. |
+| `max_numeric_simulations` | int | - | ≥ 1, ≤ 1000 | `40` | Most simulations for rounding numbers. They also count towards max_simulations. |
+
+### TriggerEvent
+
+The last scripted event of the affected actor before the violation.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `actor_id` | string | - | matches `^[a-z][a-z0-9_]{0,31}$` | required | The affected actor. |
+| `event_type` | string | - | length ≤ 64 | required | speed_change or lane_change. |
+| `time_s` | float | s | ≥ 0, ≤ 300 | required | When it started in the original run. |
+
+### FailureCriterion
+
+What a simplified scenario must reproduce to count as the same failure.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `failure_mode` | FailureMode | - | - | required | Most severe violation. |
+| `violated_requirement_ids` | list of string | - | length ≥ 1 | required | Exactly these requirements must be violated. |
+| `affected_actor_id` | string or null | - | - | required | Vehicle involved in the most severe violation. Null if there is none. |
+| `trigger` | TriggerEvent or null | - | - | required | Scripted event the failure follows. Null if the affected actor had none before the violation, or if no actor is involved. |
+| `delay_s` | float | s | ≥ 0, ≤ 300 | required | Time from the trigger, or from the start without one, to the most severe violation. |
+| `event_sequence` | list of string | - | length ≥ 1 | required | AEB activations and releases, violations and the collision from the trigger to the most severe violation, with the actors involved, in order. |
+| `timing_tolerance_s` | float | s | ≥ 0, ≤ 10 | required | Accepted shift of the trigger and of the delay. |
+
+### ScenarioComplexity
+
+Size of a scenario, counted in elements that a minimization could remove.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `optional_actors` | int | - | ≥ 0 | required | Traffic actors that are neither principal nor the affected actor. |
+| `events` | int | - | ≥ 0 | required | Scripted events, essential ones included. |
+| `configuration_elements` | int | - | ≥ 0 | required | Lanes beyond the first, optional settings that differ from their default, and 1 if the scenario runs on long after the failure. |
+
+### MinimizationAttempt
+
+One candidate simplification.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `attempt_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Identifier of the attempt. |
+| `phase` | MinimizationPhase | - | - | required | Part of the search. |
+| `base_scenario_hash` | string | - | matches `^[0-9a-f]{64}$` | required | Scenario that was simplified. |
+| `elements` | list of string | - | length ≥ 1 | required | Elements to remove, or the number to round. |
+| `dependent_elements` | list of string | - | - | `[]` | Elements that had to go with them, e.g. a removed actor's events. |
+| `description` | string | - | length ≤ 200 | `""` | Old and new number, if any. |
+| `candidate_scenario_hash` | string or null | - | - | required | The simplified scenario. Null if it is not valid. |
+| `outcome` | AttemptOutcome | - | - | required | What happened. |
+| `run_id` | string or null | - | - | required | Run that decided it. Null if never executed. |
+| `reused_run` | bool | - | - | `false` | Whether the run was made for an earlier, equal candidate. |
+| `reasons` | list of string | - | - | `[]` | Why it was not accepted. Empty exactly if it was. |
+
+### MinimizationResult
+
+The public record of one minimization.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `minimization_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Follows from the failed run and the settings. |
+| `created_at_utc` | AwareDatetime | - | - | required | Start of the minimization. |
+| `config` | MinimizationConfig | - | - | required | Settings. |
+| `original` | RunSummary | - | - | required | The failed run. |
+| `reproduced` | bool | - | - | required | Whether it repeated bit for bit. |
+| `criterion` | FailureCriterion | - | - | required | What had to be preserved. |
+| `failure_horizon_s` | float | s | ≥ 0, ≤ 300 | required | Time after which nothing is needed for the failure. |
+| `original_scenario` | ScenarioConfig | - | - | required | The scenario before. |
+| `minimized_scenario` | ScenarioConfig | - | - | required | The scenario after. |
+| `minimized_run` | RunSummary | - | - | required | Run of the minimized scenario; the reproduction if nothing was accepted. |
+| `protected_elements` | list of string | - | - | required | Elements never removed. |
+| `remaining_elements` | list of string | - | - | required | Unprotected elements that are still in the minimized scenario. |
+| `attempts` | list of MinimizationAttempt | - | - | required | Every candidate, in order. |
+| `original_complexity` | ScenarioComplexity | - | - | required | Complexity before. |
+| `minimized_complexity` | ScenarioComplexity | - | - | required | Complexity after. |
+| `simulations_used` | int | - | ≥ 1 | required | Simulations run, reproduction included. |
+| `budget_exhausted` | bool | - | - | required | Whether a wanted simulation was not allowed. |
+| `numbers_complete` | bool or null | - | - | required | Whether every number was tried within the budget. Null if not requested. |
+| `status` | MinimizationStatus | - | - | required | What may be claimed about the result. |
+
 ### FeatureConfig
 
 Settings of the feature extraction. Part of the feature specification hash.
@@ -1127,6 +1223,17 @@ What was hidden during an investigation: the setup and the true safety metrics.
 | `setup` | HiddenSetup | - | - | required | The private recipe of the original run. |
 | `evaluations` | list of SafetyEvaluation | - | length ≥ 1 | required | The oracle's evaluation of the original run and then of every derived run. |
 
+### MinimizationGroundTruth
+
+What was hidden during a minimization: the defect and the true safety metrics.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `minimization_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | The minimization. |
+| `setup` | HiddenSetup | - | - | required | The private recipe of the original run. Every candidate used its faults, restored components, requirements and oracle settings unchanged. |
+| `evaluations` | list of SafetyEvaluation | - | length ≥ 1 | required | The oracle's evaluation of the original run and then of every derived run. |
+
 ## Enumerations
 
 ### ScenarioType
@@ -1278,6 +1385,24 @@ Values: `rule_guided`, `random`
 Why an investigation stopped.
 
 Values: `all_tested`, `budget_exhausted`, `support_found`, `reproduction_failed`, `too_many_unusable_runs`
+
+### MinimizationPhase
+
+Part of the search that made an attempt.
+
+Values: `actors`, `events`, `configuration`, `final_check`, `numbers`
+
+### AttemptOutcome
+
+What happened to a candidate scenario.
+
+Values: `accepted`, `rejected_invalid`, `rejected_failure_changed`, `unresolved`
+
+### MinimizationStatus
+
+What may be claimed about the size of the result. None claims a global minimum.
+
+Values: `one_minimal`, `locally_minimized`, `incomplete_budget`, `not_reproduced`
 
 ### RunRole
 

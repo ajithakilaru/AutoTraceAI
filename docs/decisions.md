@@ -1087,3 +1087,35 @@ Decision, written before any test failure was simulated:
 Consequences: The evidence in `data/strategy_benchmark` holds fault counts, so it is hidden
 information and stays out of the repository. The learned strategy exists in the benchmark
 only; the engine still offers the rule-guided and the random order.
+
+## ADR-048: Scenario minimization by delta debugging with a strict failure predicate
+
+Date: 2026-12-30. Status: Accepted.
+
+Context: A failing scenario often holds traffic and events that have nothing to do with the
+failure. Removing them must not swap the failure for another one, and the size of the result
+must not be overstated.
+
+Decision:
+
+- The engine is blind. It uses the protocol `CounterfactualSimulator` with an empty
+  intervention, so the execution side injects the original defect into every candidate.
+- A failure is the same only if the requirements, affected actor, triggering event, event
+  sequence and timing agree with the original. The verdict or the failure mode alone would
+  accept an unrelated collision. Controller state changes are not compared, because they also
+  follow irrelevant traffic.
+- `ddmin` runs per level, coarse groups first, until a whole round changes nothing. A final
+  check removes every remaining element on its own.
+- A candidate is built from the original and the set of removed elements, so dependencies are
+  resolved in one place and the order of removals does not matter.
+- Invalid and infeasible candidates are rejected without a simulation and recorded.
+- The claim about the result is derived from the recorded attempts by a pure function, and the
+  result model applies it on every load. Unresolved runs prevent the claim of 1-minimality.
+- Rounding numbers is optional and separate: it is no removal and takes no part in the claim.
+- The ego, controller, requirements, seed and time steps are never simplified. They are the
+  test subject and the test method.
+- The hidden-run simulator refuses scenarios that end before a fault becomes active, because
+  the defect would no longer be the original one.
+
+Consequences: The strict predicate can keep more than a person would. A result is one folder
+with the layout of a store, like an investigation. `write_runs` is shared between the two.

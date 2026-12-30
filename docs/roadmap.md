@@ -29,7 +29,7 @@ campaigns. Phases 8 to 15 keep their numbers (ADR-027).
 | 7 | Telemetry storage and fault campaigns | Complete (2026-12-17) |
 | 8 | Blind ML diagnosis | Complete |
 | 9 | Counterfactual validation | Complete (2026-12-30) |
-| 10 | Scenario minimization | Not started |
+| 10 | Scenario minimization | Complete (2026-12-30) |
 | 11 | Regression test generation | Not started |
 | 12 | Agentic orchestration | Not started |
 | 13 | Dashboard | Not started |
@@ -434,13 +434,20 @@ Requirements: FR-08. Completed 2026-12-30; ADR-046.
 Exit criteria: for a known injected fault, the matching counterfactual is judged
 supported and an unrelated one is not. Met: `tests/test_counterfactual.py`.
 
-## Phase 10: Scenario minimization
+## Phase 10: Scenario minimization (complete)
 
-Requirements: FR-09.
+Requirements: FR-09. No new dependencies. See [minimization.md](minimization.md) and ADR-048.
 
-- Delta-debugging style reduction over scenario elements and duration, with a run budget.
+- Hierarchical delta debugging over optional actors, events and configuration, including the
+  time after the failure, with a run budget; optional bounded rounding of numbers.
+- A preservation predicate on the violated requirements, the affected actor, the triggering
+  event, the event sequence and the timing.
+- `autotrace-ai minimize`, an exported scenario file and a record of every attempt.
+- Two scenarios with much background traffic and a
+  [demonstration](minimization_demo.md) on real failed runs.
 
-Exit criteria: the minimized scenario reproduces the failure and is no larger than the original.
+Exit criteria: the minimized scenario reproduces the failure and is no larger than the
+original. Met; tests run the exported scenario again with the original defect.
 
 ## Phase 11: Regression test generation
 

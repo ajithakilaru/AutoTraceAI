@@ -33,6 +33,8 @@ uv run --extra cpu autotrace-ai autoencoder --dataset large_v1   # needs the `cl
 uv run autotrace-ai investigate configs/scenarios/stop_and_go.json --fault configs/faults/distance_observation_bias.json   # counterfactual investigation into data/investigations
 uv run autotrace-ai investigate --store data/store --run <id>   # investigate a stored failed run (store is read-only)
 uv run python examples/counterfactual_demo.py docs/counterfactual_demo.md   # regenerate the demonstration (a test compares it)
+uv run autotrace-ai minimize configs/scenarios/stop_and_go_traffic.json --fault configs/faults/distance_observation_bias.json   # shrink a failing scenario into data/minimizations
+uv run python examples/minimization_demo.py docs/minimization_demo.md   # regenerate the demonstration (a test compares it)
 uv run autotrace-ai train-diagnosis --dataset large_v1   # reads development labels only
 uv run autotrace-ai diagnose --dataset large_v1   # blind; add --run <id> to print one run
 uv run autotrace-ai score-diagnosis --dataset large_v1   # benchmarks/diagnosis_results.md
@@ -86,6 +88,10 @@ never hard-code path separators.
   protocol only. `src/autotrace_ai/faults/counterfactual.py` is the execution side that
   holds the hidden setup. The status rules live in `schemas/investigation.py`, whose
   models reject a status that does not follow from its evidence; keep it that way.
+- `src/autotrace_ai/minimization/`: the blind scenario minimizer (`docs/minimization.md`),
+  using the same protocol; `src/autotrace_ai/faults/minimization.py` is its execution side.
+  The status rule lives in `schemas/minimization.py`: a claim of 1-minimality must follow
+  from the recorded attempts. Never loosen the predicate to "it also fails".
 - `src/autotrace_ai/benchmarks/`: offline scoring against hidden fault labels. Its results
   derive from labels, so they are stored in the ground-truth half only. The strategy
   benchmark (ADR-047) keeps its hidden evidence in `data/strategy_benchmark`. Never tune a
