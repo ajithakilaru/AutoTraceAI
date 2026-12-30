@@ -529,16 +529,163 @@ A diagnosis of one failed run. Written by the blind side; filled in from Phase 8
 
 ### CounterfactualExperiment
 
-A re-run of a scenario with named components restored, requested by an investigation.
+One simulation requested by an investigation, and exactly what it changed.
 
 | Field | Type | Unit | Constraints | Default | Description |
 |---|---|---|---|---|---|
 | `experiment_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Opaque identifier of the experiment. |
 | `investigation_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Investigation that requested it. |
 | `original_run_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Run whose scenario and seed are re-used. |
+| `purpose` | ExperimentPurpose | - | - | `"component_repair"` | Why the run was requested. |
+| `hypothesis_id` | string or null | - | length ≤ 64 | `null` | Hypothesis it tests. Null for a reproduction. |
 | `intervention` | Intervention | - | - | required | Components restored to nominal. |
+| `environment_change` | EnvironmentChange or null | - | - | `null` | Change of the scenario. Set exactly for environment changes. |
+| `reused_run` | bool | - | - | `false` | Whether an earlier run of the investigation with the same request was used instead of simulating again. |
 | `counterfactual_run_id` | string or null | - | - | `null` | The resulting run. Null until it has been executed. |
 | `created_at_utc` | AwareDatetime | - | - | required | When the experiment was requested. |
+
+### EnvironmentChange
+
+A change of the scenario that reduces its difficulty.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `kind` | EnvironmentChangeKind | - | - | required | What is changed. |
+| `gap_increase_m` | float or null | m | > 0, ≤ 200 | `null` | For larger_initial_gap only. |
+| `braking_scale` | float or null | - | > 0, < 1 | `null` | For gentler_braking only; a factor below 1. |
+
+### InvestigationConfig
+
+Settings of an investigation.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `strategy` | InvestigationStrategy | - | - | `"rule_guided"` | Order of the tests. |
+| `strategy_seed` | int | - | ≥ 0, ≤ 4294967295 | `0` | Seed of the random strategy. |
+| `max_simulations` | int | - | ≥ 1, ≤ 100 | `10` | Budget: simulations the investigation may request, the reproduction included. |
+| `test_pairs` | bool | - | - | `false` | Also repair pairs of components when no single repair removes the failure. |
+| `test_scenario_difficulty` | bool | - | - | `true` | Also run the scenario with every component nominal. |
+| `environment_changes` | list of EnvironmentChange | - | length ≤ 10 | `[]` | Easier scenarios to run as context, if any. |
+| `stop_at_first_support` | bool | - | - | `false` | Stop once a repair removes the failure. Other factors then stay untested. |
+| `max_unusable_runs` | int | - | ≥ 1, ≤ 100 | `2` | Stop after this many runs that could not be judged. |
+
+### TelemetryIndicator
+
+One telemetry value that raises, or does not raise, suspicion of a component.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `name` | string | - | length ≥ 1, length ≤ 64 | required | Name of the indicator. |
+| `value` | float or null | - | - | `null` | Its value in `unit`. Null if undefined in this run. |
+| `threshold` | float | - | > 0 | required | Level from which it is suspicious, in `unit`. |
+| `unit` | string | - | length ≥ 1, length ≤ 8 | required | SI unit of value and threshold. |
+
+### Hypothesis
+
+A candidate failure mechanism, stated before it is tested.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `hypothesis_id` | string | - | matches `^h[0-9]{1,3}$` | required | Identifier within the investigation. |
+| `kind` | HypothesisKind | - | - | required | What is claimed. |
+| `components` | list of Component | - | length ≤ 2 | required | Suspected components, sorted. Empty for scenario_difficulty. |
+| `statement` | string | - | length ≥ 1, length ≤ 300 | required | The claim in words. |
+| `suspicion` | float | - | ≥ 0, ≤ 1 | required | How strongly telemetry points to it; only orders the tests, no probability. |
+| `indicators` | list of TelemetryIndicator | - | - | `[]` | Telemetry the suspicion is based on. |
+
+### ObservedRun
+
+Everything the blind side receives about one executed run.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `result` | SimulationResult or null | - | - | required | Public record with telemetry. Null if the simulation failed. |
+| `verdict` | Verdict | - | - | required | Verdict of the safety oracle. |
+| `signature` | FailureSignature or null | - | - | `null` | Failure signature. Set exactly for the verdict fail. |
+| `error` | string | - | length ≤ 500 | `""` | Why there is no result, if so. |
+
+### RunSummary
+
+Public outcome and telemetry figures of one run, for comparison.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `run_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | The run. |
+| `scenario_hash` | string or null | - | - | required | Scenario run. Null without a result. |
+| `seed` | int or null | - | ≥ 0, ≤ 4294967295 | required | Seed. Null without a result. |
+| `verdict` | Verdict | - | - | required | Verdict of the safety oracle. |
+| `failure_mode` | FailureMode or null | - | - | required | Most severe violation, if any. |
+| `violated_requirement_ids` | list of string | - | - | required | Violated requirements, sorted. |
+| `first_violation_time_s` | float or null | s | ≥ 0, ≤ 300 | required | Earliest violation, if any. |
+| `collision_time_s` | float or null | s | ≥ 0, ≤ 300 | required | Time of the collision, if any. |
+| `telemetry_digest` | string or null | - | - | required | Hash of the public telemetry. Equal hashes mean bit-identical telemetry. |
+| `min_observed_distance_m` | float or null | m | - | required | Smallest observed gap, if any. |
+| `min_perceived_ttc_s` | float or null | s | - | required | Smallest time-to-collision the controller perceived, if any. |
+| `peak_deceleration_mps2` | float or null | m/s² | - | required | Largest measured deceleration. |
+| `final_speed_mps` | float or null | m/s | - | required | Measured ego speed at the end. |
+| `first_aeb_time_s` | float or null | s | - | required | When emergency braking first became active, if ever. |
+
+### Evidence
+
+The comparison of one counterfactual run with the original failed run.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `experiment_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Experiment that produced it. |
+| `hypothesis_id` | string | - | matches `^h[0-9]{1,3}$` | required | Hypothesis it bears on. |
+| `purpose` | ExperimentPurpose | - | - | required | component_repair is a test; environment_change is context only. |
+| `original` | RunSummary | - | - | required | The original failed run. |
+| `counterfactual` | RunSummary | - | - | required | The counterfactual run. |
+| `effect` | EvidenceEffect | - | - | required | What happened to the original failure. |
+| `resolved_requirement_ids` | list of string | - | - | required | Violated originally, not violated now. Empty for unusable runs. |
+| `introduced_requirement_ids` | list of string | - | - | required | Violated now, not violated originally. |
+| `first_telemetry_difference_time_s` | float or null | s | ≥ 0, ≤ 300 | required | First time the public telemetry differed. Null if it never did or the run is unusable. |
+
+### Finding
+
+The status of one hypothesis after the investigation.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `hypothesis_id` | string | - | matches `^h[0-9]{1,3}$` | required | The hypothesis. |
+| `status` | FindingStatus | - | - | required | supported_contributing_factor, not_supported or inconclusive. |
+| `tested` | bool | - | - | required | Whether a component repair was run for it. |
+| `run_ids` | list of string | - | - | required | Runs the status is based on: the original run and the repairs. |
+| `explanation` | string | - | length ≥ 1, length ≤ 500 | required | Reason in words. |
+
+### RunLink
+
+Parent and child of a run derived from another one.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `parent_run_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | The original failed run. |
+| `child_run_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | The run derived from it. |
+| `experiment_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Experiment that states what was changed. |
+| `relation` | ExperimentPurpose | - | - | required | Why the child was run. |
+
+### InvestigationResult
+
+The complete public record of an investigation. Contains no hidden information.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `investigation_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Derived from the original telemetry, the scenario and the settings. |
+| `created_at_utc` | AwareDatetime | - | - | required | When the investigation was started. |
+| `config` | InvestigationConfig | - | - | required | Settings used. |
+| `original` | RunSummary | - | - | required | The original failed run. |
+| `reproduced` | bool | - | - | required | Whether the re-run gave bit-identical telemetry and the same verdict. |
+| `hypotheses` | list of Hypothesis | - | - | required | Every hypothesis considered. |
+| `experiments` | list of CounterfactualExperiment | - | length ≥ 1 | required | Every simulation requested, in order; the reproduction first. |
+| `evidence` | list of Evidence | - | - | required | One entry per counterfactual run. |
+| `findings` | list of Finding | - | - | required | One per hypothesis, in the same order. |
+| `lineage` | list of RunLink | - | - | required | Parent and child of every derived run. |
+| `simulations_used` | int | - | ≥ 1 | required | Simulations requested. |
+| `termination` | InvestigationTermination | - | - | required | Why it stopped. |
+| `conclusion` | Conclusion | - | - | required | Overall outcome. |
+| `ambiguities` | list of string | - | - | `[]` | What the evidence leaves open, in words. |
 
 ### FeatureConfig
 
@@ -956,6 +1103,30 @@ The private record of a dataset: its recipe and a digest of its results.
 | `completed_runs` | int | - | ≥ 0 | required | Runs executed or re-used so far. |
 | `dataset_digest` | string or null | - | - | `null` | SHA-256 over every run's identifier, true-state trace digest and verdict, in run-identifier order. Null until every planned run has been executed. Two generations of one recipe with the same software give the same digest. |
 
+### HiddenSetup
+
+The private recipe of the run under investigation.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `scenario` | ScenarioConfig | - | - | required | The public scenario. |
+| `faults` | list of FaultConfig | - | length ≥ 1, length ≤ 3 | required | Injected faults, one per component at most. |
+| `intervention` | Intervention | - | - | `{"restore_nominal": []}` | Components that were already restored in the original run. |
+| `requirement_set` | RequirementSet or null | - | - | `null` | Requirements judged. Null for the scenario's own. |
+| `oracle` | SafetyEvaluationConfig | - | - | `{"schema_version": 1, "name": "eval_v1", "lateral_overlap_margin_m": 0.0, "ttc_min_closing_speed_mps": 0.1, "critical_ttc_s": 1.5, "headway_min_speed_mps": 1.0, "brake_stimulus_deceleration_mps2": 2.0, "brake_response_deceleration_mps2": 0.5}` | Settings of the safety oracle. |
+
+### InvestigationGroundTruth
+
+What was hidden during an investigation: the setup and the true safety metrics.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `investigation_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | The investigation. |
+| `setup` | HiddenSetup | - | - | required | The private recipe of the original run. |
+| `evaluations` | list of SafetyEvaluation | - | length ≥ 1 | required | The oracle's evaluation of the original run and then of every derived run. |
+
 ## Enumerations
 
 ### ScenarioType
@@ -1065,6 +1236,48 @@ Values: `completed`, `simulation_failed`
 Status of a finding about a candidate failure mechanism.
 
 Values: `hypothesis`, `supported_contributing_factor`, `not_supported`, `inconclusive`
+
+### HypothesisKind
+
+What a hypothesis claims.
+
+Values: `component`, `component_pair`, `scenario_difficulty`
+
+### ExperimentPurpose
+
+Why an investigation runs a simulation.
+
+Values: `reproduction`, `component_repair`, `environment_change`
+
+### EnvironmentChangeKind
+
+Ways to make a scenario easier without touching the vehicle under test.
+
+Values: `larger_initial_gap`, `gentler_braking`
+
+### EvidenceEffect
+
+What happened to the original failure in a counterfactual run.
+
+Values: `failure_removed`, `failure_reduced`, `failure_changed`, `failure_remains`, `no_change`, `unusable`
+
+### Conclusion
+
+Overall outcome of an investigation. None of them claims a sole root cause.
+
+Values: `one_supported_factor`, `multiple_supported_factors`, `joint_factors`, `scenario_difficulty`, `inconclusive`
+
+### InvestigationStrategy
+
+Order in which hypotheses are tested. Both are deterministic.
+
+Values: `rule_guided`, `random`
+
+### InvestigationTermination
+
+Why an investigation stopped.
+
+Values: `all_tested`, `budget_exhausted`, `support_found`, `reproduction_failed`, `too_many_unusable_runs`
 
 ### RunRole
 

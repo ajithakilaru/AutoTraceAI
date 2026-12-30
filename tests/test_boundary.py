@@ -83,6 +83,8 @@ NOT_A_QUANTITY = {
     ("ClusteringModelMetadata", "explained_variance_ratio"),
     ("ClusterProfile", "feature_mean"),
     ("RankedHypothesis", "score"),
+    ("Hypothesis", "suspicion"),
+    ("EnvironmentChange", "braking_scale"),
     ("DiagnosisModel", "imputation_values"),
     ("DiagnosisModel", "means"),
     ("DiagnosisModel", "scales"),
@@ -123,7 +125,8 @@ def test_importing_public_code_does_not_load_ground_truth() -> None:
         "import sys, autotrace_ai.schemas, autotrace_ai.scenarios, autotrace_ai.control, "
         "autotrace_ai.interfaces.blind, autotrace_ai.storage.public, autotrace_ai.ml, "
         "autotrace_ai.ml.pipeline, autotrace_ai.ml.preprocessing, autotrace_ai.ml.catalog, "
-        "autotrace_ai.ml.clustering, autotrace_ai.diagnosis.ranking; "
+        "autotrace_ai.ml.clustering, autotrace_ai.diagnosis.ranking, "
+        "autotrace_ai.counterfactual.engine, autotrace_ai.counterfactual.report; "
         "sys.exit(any(m.startswith(('autotrace_ai.ground_truth', 'autotrace_ai.faults')) "
         "for m in sys.modules))"
     )
@@ -248,6 +251,12 @@ INDIRECT_GROUND_TRUTH = (
 def test_blind_ml_modules_reach_no_ground_truth_indirectly(relative: str) -> None:
     for module, _ in _imported_modules(PACKAGE_DIR / relative):
         assert not module.startswith(INDIRECT_GROUND_TRUTH), f"{relative} imports {module}"
+
+
+def test_the_investigation_engine_reaches_no_ground_truth_indirectly() -> None:
+    for path in _python_files("counterfactual"):
+        for module, _ in _imported_modules(path):
+            assert not module.startswith(INDIRECT_GROUND_TRUTH), f"{path} imports {module}"
 
 
 def test_every_ml_module_except_assisted_is_checked_as_blind() -> None:

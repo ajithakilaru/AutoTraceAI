@@ -17,7 +17,11 @@ from typing import Annotated, Literal, Self
 from pydantic import AwareDatetime, Field, StringConstraints, field_validator, model_validator
 
 from autotrace_ai.schemas.base import RunId, Sha256Hex, StrictModel, unit_of
-from autotrace_ai.schemas.intervention import Intervention
+from autotrace_ai.schemas.intervention import (
+    EnvironmentChange,
+    ExperimentPurpose,
+    Intervention,
+)
 from autotrace_ai.schemas.scenario import ScenarioType
 
 BaseScenarioId = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}_[0-9a-f]{12}$")]
@@ -154,13 +158,41 @@ class Investigation(StrictModel):
 
 
 class CounterfactualExperiment(StrictModel):
-    """A re-run of a scenario with named components restored, requested by an investigation."""
+    """One simulation requested by an investigation, and exactly what it changed.
+
+    A reproduction changes nothing. A component repair keeps the scenario, its seed and
+    its traffic, and restores components. An environment change keeps the components.
+    """
 
     experiment_id: RunId = Field(description="Opaque identifier of the experiment.")
     investigation_id: RunId = Field(description="Investigation that requested it.")
     original_run_id: RunId = Field(description="Run whose scenario and seed are re-used.")
+    purpose: ExperimentPurpose = Field(
+        default=ExperimentPurpose.COMPONENT_REPAIR, description="Why the run was requested."
+    )
+    hypothesis_id: str | None = Field(
+        default=None, max_length=64, description="Hypothesis it tests. Null for a reproduction."
+    )
     intervention: Intervention = Field(description="Components restored to nominal.")
+    environment_change: EnvironmentChange | None = Field(
+        default=None, description="Change of the scenario. Set exactly for environment changes."
+    )
+    reused_run: bool = Field(
+        default=False,
+        description="Whether an earlier run of the investigation with the same request was "
+        "used instead of simulating again.",
+    )
     counterfactual_run_id: RunId | None = Field(
         default=None, description="The resulting run. Null until it has been executed."
     )
     created_at_utc: AwareDatetime = Field(description="When the experiment was requested.")
+
+    @model_validator(mode="after")
+    def _changes_one_side_only(self) -> Self:
+        environment = self.purpose is ExperimentPurpose.ENVIRONMENT_CHANGE
+        repair = self.purpose is ExperimentPurpose.COMPONENT_REPAIR
+        if environment != (self.environment_change is not None):
+            raise ValueError("environment_change must be set exactly for environment changes")
+        if repair != bool(self.intervention.restore_nominal):
+            raise ValueError("components must be restored exactly in component repairs")
+        return self

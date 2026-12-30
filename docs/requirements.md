@@ -8,7 +8,7 @@ Status on 2026-12-30: these are met:
 
 - FR-01, FR-02 (longitudinal part), FR-03, FR-04 and FR-05;
 - FR-06, including the campaigns (AC9, Phase 7);
-- FR-07 (Phase 8);
+- FR-07 (Phase 8) and FR-08 (Phase 9);
 - FR-14 to FR-17;
 - NFR-02, NFR-03, NFR-04, NFR-06, NFR-07 and NFR-08.
 
@@ -160,10 +160,14 @@ The system shall identify failure patterns from public data using machine learni
 
 The system shall test a candidate failure mechanism by counterfactual simulation.
 
-- AC1: A counterfactual run changes exactly one factor and reuses the original seed.
+- AC1: A counterfactual run changes exactly one factor and reuses the original seed. A
+  single component is only judged by such a run. Runs with two or all components restored
+  test hypotheses about exactly those sets, and are optional.
 - AC2: Each candidate receives a verdict of supported contributing factor, not
   supported, or inconclusive, from a documented deterministic rule.
 - AC3: The verdict stores the identifiers of the runs it is based on.
+
+Met by `autotrace-ai investigate`; the rule is in [counterfactual.md](counterfactual.md).
 
 ### FR-09 Scenario minimization (Phase 10)
 

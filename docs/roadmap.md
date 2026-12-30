@@ -411,15 +411,23 @@ Exit criteria for this clustering increment: evaluation metrics are produced by 
 documented command; hidden labels are excluded from fitting and selection; the
 boundary check still passes. Met by the clustering benchmark.
 
-## Phase 9: Counterfactual validation
+## Phase 9: Counterfactual validation (complete)
 
-Requirements: FR-08.
+Requirements: FR-08. Completed 2026-12-30; ADR-046.
 
-- Single-factor counterfactual scenario construction.
-- Deterministic verdict rule: supported, not supported, inconclusive.
+- Blind investigation engine: reproduction, hypotheses from telemetry, single-component
+  repairs, optional paired repairs, a run with every component nominal, and optional
+  easier environments as context.
+- Deterministic rule: supported, not supported, inconclusive. The records reject a status
+  that does not follow from its runs.
+- Budget, duplicate prevention, termination conditions; rule-guided and random strategies.
+- Several synthetic faults at once, to study interaction.
+- `autotrace-ai investigate`, with JSON and Markdown reports and the lineage of runs.
+- [Demonstration](counterfactual_demo.md) on each fault mechanism, two interacting pairs of
+  faults and a failure without a fault.
 
 Exit criteria: for a known injected fault, the matching counterfactual is judged
-supported and an unrelated one is not.
+supported and an unrelated one is not. Met: `tests/test_counterfactual.py`.
 
 ## Phase 10: Scenario minimization
 

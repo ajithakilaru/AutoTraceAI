@@ -18,8 +18,9 @@ regression tests.
 > Telemetry storage and feature engineering are implemented. An unsupervised
 > clustering benchmark compares K-Means and HDBSCAN over restricted and
 > simulator-assisted features, and failed runs get a ranked list of failure
-> hypotheses. Counterfactual validation, the
-> agent workflow and the dashboard are not implemented yet. See the
+> hypotheses, which counterfactual simulation can support or reject. Scenario
+> minimization, regression test generation, the agent workflow and the dashboard are
+> not implemented yet. See the
 > [roadmap](docs/roadmap.md).
 
 > **Simulation only.** The controllers in this project exist to produce interesting
@@ -112,6 +113,11 @@ of all other runs are used only to score the diagnosis afterwards.
   each marked as a hypothesis, from a classifier trained on development labels and from a
   label-free baseline. Held-out results, with their weak spots, are in
   [benchmarks/diagnosis_results.md](benchmarks/diagnosis_results.md).
+- **Counterfactual investigation.** `autotrace-ai investigate` reproduces a failure, repairs
+  one component at a time in the unchanged scenario, and reports each hypothesis as
+  supported, not supported or inconclusive, without knowing what was injected. See
+  [docs/counterfactual.md](docs/counterfactual.md) and the
+  [demonstration](docs/counterfactual_demo.md).
 
 ```bash
 uv run autotrace-ai simulate configs/scenarios/emergency_braking.json --plot data/plots/emergency_braking.png
@@ -123,6 +129,7 @@ uv run autotrace-ai generate-dataset configs/datasets/initial_v1.json
 uv run autotrace-ai dataset-summary --validate --deep
 uv run autotrace-ai extract-features --dataset initial_v1 --assisted
 uv run autotrace-ai cluster --store data/store --dataset large_v1 --feature-set both --method both
+uv run autotrace-ai investigate configs/scenarios/stop_and_go.json --fault configs/faults/distance_observation_bias.json
 uv run autotrace-ai train-diagnosis --dataset large_v1
 uv run autotrace-ai diagnose --dataset large_v1
 uv run autotrace-ai score-diagnosis --dataset large_v1
