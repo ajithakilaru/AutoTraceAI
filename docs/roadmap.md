@@ -28,7 +28,7 @@ campaigns. Phases 8 to 15 keep their numbers (ADR-027).
 | 6 | Telemetry recording and deterministic safety evaluation | Complete (2026-12-17) |
 | 7 | Telemetry storage and fault campaigns | Complete (2026-12-17) |
 | 8 | Blind ML diagnosis | Complete |
-| 9 | Counterfactual validation | Not started |
+| 9 | Counterfactual validation | Complete (2026-12-30) |
 | 10 | Scenario minimization | Not started |
 | 11 | Regression test generation | Not started |
 | 12 | Agentic orchestration | Not started |
@@ -425,6 +425,11 @@ Requirements: FR-08. Completed 2026-12-30; ADR-046.
 - `autotrace-ai investigate`, with JSON and Markdown reports and the lineage of runs.
 - [Demonstration](counterfactual_demo.md) on each fault mechanism, two interacting pairs of
   faults and a failure without a fault.
+
+- **Strategy benchmark (complete, 2026-12-30; ADR-047).** `strategy-benchmark` compares
+  learned, rule-based and random orders of the tests on fresh failures, including unseen
+  scenario types and two faults at once. Result: fewer simulations on known scenario types,
+  no advantage on unseen ones ([strategy_benchmark.md](strategy_benchmark.md)).
 
 Exit criteria: for a known injected fault, the matching counterfactual is judged
 supported and an unrelated one is not. Met: `tests/test_counterfactual.py`.

@@ -1047,3 +1047,43 @@ Decision:
 Consequences: An investigation costs five runs without pairs, a few seconds for the
 example scenarios. Results are stored under an identifier that covers the telemetry, the
 settings and the package version, so an identical request is answered from disk.
+
+## ADR-047: Benchmark of learned and rule-based test orders
+
+Date: 2026-12-30. Status: Accepted.
+
+Context: The counterfactual engine tests hypotheses in a rule-based or random order. The
+open question is whether machine learning finds a supported explanation with fewer
+simulations, on scenarios it has not seen, and whether that repays its training.
+
+Decision, written before any test failure was simulated:
+
+- Every failure is investigated once, exhaustively, by the real engine. A strategy changes
+  only the order of deterministic runs, so all orders are replayed on the same evidence. A
+  test checks that the replay costs what the engine costs.
+- Primary measure: tests up to the first supported finding, or all tests if there is none.
+  Stopping at the first support gives every strategy the same evidence standard; quality is
+  reported per budget, where strategies can differ.
+- Primary comparison: `ml_outcome` against the rule with the fewest mean tests on
+  development failures, with a paired 95% bootstrap interval over base scenarios. The
+  comparison counts as shown only if the interval excludes zero. All rules are reported.
+- `ml_outcome` learns from the outcomes of earlier investigations, not from fault labels.
+  `ml_diagnosis` reuses the classifier of ADR-045 as it is.
+- The rules include one that lets "the scenario fails anyway" compete for the first place
+  and one fixed order. Without them, the engine's default, which always tests the scenario
+  last, would be too weak a reference. A fixed order per scenario type was added after the
+  development results and before any test failure was simulated: development failures
+  showed that the type alone largely decides which test is useful.
+- The evaluation partition of `large_v1` has been scored before (ADR-045), so the test
+  failures come from a new recipe, `strategy_test_v1`: each scenario without a fault, with
+  each of two faults, and with both.
+- Leaving one scenario type out of the training tests a stronger form of "unseen".
+- The stored development failures are simulated again before they are investigated.
+  `large_v1` was generated with version 0.1.0, and some of its cut-in runs differ from the
+  current version in the last digit. The exact reproduction check stays as it is.
+- Nothing is tuned after the test failures are scored. A changed strategy needs a new recipe
+  seed.
+
+Consequences: The evidence in `data/strategy_benchmark` holds fault counts, so it is hidden
+information and stays out of the repository. The learned strategy exists in the benchmark
+only; the engine still offers the rule-guided and the random order.

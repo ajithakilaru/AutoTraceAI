@@ -70,6 +70,9 @@ from autotrace_ai.benchmarks.diagnosis import (
     score_method,
     write_scores,
 )
+from autotrace_ai.benchmarks.strategies import develop, mean_tests, run_benchmark
+from autotrace_ai.benchmarks.strategies import render_report as render_strategy_report
+from autotrace_ai.benchmarks.strategy_cases import development_cases, fresh_cases
 from autotrace_ai.control.controller import AccAebController
 from autotrace_ai.counterfactual.engine import (
     InterventionIsolationError,
@@ -591,6 +594,49 @@ def _build_parser() -> argparse.ArgumentParser:
                 default=Path("benchmarks/diagnosis_results.md"),
                 help="Markdown report path",
             )
+
+    strategy_parser = commands.add_parser(
+        "strategy-benchmark",
+        help="compare learned and rule-based orders of counterfactual tests",
+        description="Investigate every development failure of a dataset and fresh test "
+        "failures exhaustively, train a strategy on the former and compare all strategies "
+        "on the latter. Needs `train-diagnosis` first. Simulated evidence is cached.",
+    )
+    strategy_parser.add_argument(
+        "--store",
+        type=Path,
+        default=DEFAULT_STORE,
+        help=f"experiment store with the training dataset (default: {DEFAULT_STORE.as_posix()})",
+    )
+    strategy_parser.add_argument(
+        "--dataset", help="training dataset; may be left out when the store holds one dataset"
+    )
+    strategy_parser.add_argument(
+        "--test-recipe",
+        type=Path,
+        default=Path("configs/datasets/strategy_test_v1.json"),
+        help="recipe of the fresh test scenarios",
+    )
+    strategy_parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("data/strategy_benchmark"),
+        help="directory for the simulated evidence; it contains hidden information",
+    )
+    strategy_parser.add_argument(
+        "--report",
+        type=Path,
+        default=Path("benchmarks/strategy_results.md"),
+        help="Markdown report path",
+    )
+    strategy_parser.add_argument(
+        "--workers", type=int, default=1, help="simulator processes (default: 1)"
+    )
+    strategy_parser.add_argument(
+        "--development-only",
+        action="store_true",
+        help="stop after the development failures, without simulating or scoring the test set",
+    )
     return parser
 
 
@@ -1646,6 +1692,66 @@ def _diagnosis_command(args: argparse.Namespace) -> int:
         return EXIT_INVALID_INPUT
 
 
+def _strategy_benchmark(args: argparse.Namespace) -> int:
+    name = _dataset_name(args)
+    if name is None:
+        return EXIT_INVALID_INPUT
+
+    def progress(done: int, total: int) -> None:
+        if done % 50 == 0 or done == total:
+            print(f"  {done} of {total} runs", flush=True)
+
+    try:
+        if args.workers < 1:
+            raise ValueError("--workers must be at least 1")
+        path = model_path(args.store, name)
+        if not path.is_file():
+            raise ValueError(f"no trained model for {name}; run `train-diagnosis` first")
+        model = load_json(path, DiagnosisModel)
+        recipe = load_json(args.test_recipe, DatasetConfig)
+        print("development failures")
+        training = development_cases(
+            args.store, name, args.output, workers=args.workers, progress=progress
+        )
+        if model.feature_spec_hash != training.key["feature_spec_hash"]:
+            raise ValueError("the diagnosis model uses other features; run `train-diagnosis`")
+        development = develop(training.cases)
+        for strategy, own in development.results.items():
+            print(f"  {strategy:15}: {mean_tests(own, training.cases):.2f} mean tests")
+        print(f"  reference rule : {development.reference}")
+        if args.development_only:
+            return EXIT_OK
+        with PublicStore(args.store, read_only=True) as public:
+            used = [
+                str(public.run_row(r)["scenario_hash"]) for r, _, _ in public.dataset_runs(name)
+            ]
+        print("fresh test runs")
+        test = fresh_cases(
+            recipe,
+            model_hash(recipe),
+            args.output,
+            used_scenarios=used,
+            workers=args.workers,
+            progress=progress,
+        )
+    except (ValueError, FileNotFoundError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    benchmark = run_benchmark(training, test, model)
+    commands = [
+        f"uv run autotrace-ai train-diagnosis --dataset {name}",
+        f"uv run autotrace-ai strategy-benchmark --dataset {name}",
+    ]
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    args.report.write_text(
+        render_strategy_report(benchmark, commands=commands), encoding="utf-8", newline="\n"
+    )
+    for strategy, own in benchmark.results.items():
+        print(f"  {strategy:15}: {mean_tests(own, test.cases):.2f} mean tests")
+    print(f"report: {args.report}")
+    return EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line and return the exit code."""
     args = _build_parser().parse_args(argv)
@@ -1667,6 +1773,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _autoencoder(args)
     if args.command == "investigate":
         return _investigate(args)
+    if args.command == "strategy-benchmark":
+        return _strategy_benchmark(args)
     if args.command in _DIAGNOSIS_COMMANDS:
         return _diagnosis_command(args)
     return EXIT_INVALID_INPUT  # pragma: no cover - argparse rejects unknown commands
