@@ -36,6 +36,7 @@ uv run python examples/counterfactual_demo.py docs/counterfactual_demo.md   # re
 uv run autotrace-ai train-diagnosis --dataset large_v1   # reads development labels only
 uv run autotrace-ai diagnose --dataset large_v1   # blind; add --run <id> to print one run
 uv run autotrace-ai score-diagnosis --dataset large_v1   # benchmarks/diagnosis_results.md
+uv run autotrace-ai strategy-benchmark --dataset large_v1 --workers 3   # benchmarks/strategy_results.md; needs train-diagnosis
 uv run python -m autotrace_ai.ml.catalog   # regenerate docs/feature_catalog.md
 uv run python notebooks/run_notebooks.py   # re-execute the exploratory notebooks in place
 uv add <pkg>               # add a runtime dependency
@@ -78,14 +79,17 @@ never hard-code path separators.
   kinematics; neither may import fault labels.
 - `src/autotrace_ai/diagnosis/`: blind ranking of failure hypotheses, by a stored model
   and by a label-free baseline. `src/autotrace_ai/training/`: trains that model on the
-  labels of development failures.
+  labels of development failures. `training/interventions.py` learns from the outcomes of
+  development investigations and reads no label.
 - `src/autotrace_ai/counterfactual/`: the blind investigation engine
   (`docs/counterfactual.md`). It asks for runs through the `CounterfactualSimulator`
   protocol only. `src/autotrace_ai/faults/counterfactual.py` is the execution side that
   holds the hidden setup. The status rules live in `schemas/investigation.py`, whose
   models reject a status that does not follow from its evidence; keep it that way.
 - `src/autotrace_ai/benchmarks/`: offline scoring against hidden fault labels. Its results
-  derive from labels, so they are stored in the ground-truth half only.
+  derive from labels, so they are stored in the ground-truth half only. The strategy
+  benchmark (ADR-047) keeps its hidden evidence in `data/strategy_benchmark`. Never tune a
+  strategy on `strategy_test_v1`; a changed strategy needs a recipe with a new seed.
 - `configs/`: project settings (YAML) and example scenarios, controller tunings,
   faults (including severity variants) and safety evaluation settings and requirement
   sets (`configs/safety/`) and dataset recipes (`configs/datasets/`), all JSON. Every

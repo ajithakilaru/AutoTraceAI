@@ -118,6 +118,11 @@ of all other runs are used only to score the diagnosis afterwards.
   supported, not supported or inconclusive, without knowing what was injected. See
   [docs/counterfactual.md](docs/counterfactual.md) and the
   [demonstration](docs/counterfactual_demo.md).
+- **Strategy benchmark: can ML choose the next test?** On 435 fresh failures a learned
+  order needs 1.83 simulations per failure, the best engineering rule 2.13 and random
+  order 3.03. On scenario types it was not trained on, it loses to a simple rule, and its
+  training is repaid only after thousands of failures. See
+  [docs/strategy_benchmark.md](docs/strategy_benchmark.md).
 
 ```bash
 uv run autotrace-ai simulate configs/scenarios/emergency_braking.json --plot data/plots/emergency_braking.png
@@ -133,6 +138,7 @@ uv run autotrace-ai investigate configs/scenarios/stop_and_go.json --fault confi
 uv run autotrace-ai train-diagnosis --dataset large_v1
 uv run autotrace-ai diagnose --dataset large_v1
 uv run autotrace-ai score-diagnosis --dataset large_v1
+uv run autotrace-ai strategy-benchmark --dataset large_v1 --workers 3
 uv run --extra cpu autotrace-ai autoencoder --dataset large_v1
 ```
 

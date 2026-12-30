@@ -27,7 +27,7 @@ uv run autotrace-ai investigate --store data/store --run <run id>
 
 | Option | Meaning |
 |---|---|
-| `--strategy rule_guided` / `random` | Order of the tests. `--strategy-seed` seeds the random one. |
+| `--strategy rule_guided` / `random` | Order of the tests. `--strategy-seed` seeds the random one. [strategy_benchmark.md](strategy_benchmark.md) measures them against learned orders. |
 | `--budget N` | Most simulations, the reproduction included (default 10). |
 | `--pairs` | Repair pairs if no single repair removes the failure. |
 | `--larger-gap M`, `--gentler-braking FACTOR` | Easier environments, as context. |

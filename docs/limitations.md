@@ -227,6 +227,12 @@ Details in [datasets.md](datasets.md).
   an intervention is for, but it is stronger access than a passive diagnosis has, so its
   findings must not be compared with the accuracy of the classifier.
 
+- The strategy benchmark ([strategy_benchmark.md](strategy_benchmark.md)) compares orders of
+  only four single tests in one simulator. Its learned strategy does not transfer to unseen
+  scenario types, and its test set `strategy_test_v1` has been scored once.
+- The default order tests the scenario itself last. In that benchmark this was worse than
+  random order when stopping at the first supported finding.
+
 ## Diagnosis and machine learning
 
 - Training and evaluation data come from the same simulator and the same fault
