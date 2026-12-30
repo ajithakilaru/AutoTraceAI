@@ -27,7 +27,7 @@ campaigns. Phases 8 to 15 keep their numbers (ADR-027).
 | 5 | Scenarios and fault injection | Complete (2026-12-17) |
 | 6 | Telemetry recording and deterministic safety evaluation | Complete (2026-12-17) |
 | 7 | Telemetry storage and fault campaigns | Complete (2026-12-17) |
-| 8 | Blind ML diagnosis | In progress: feature engineering and clustering benchmark complete |
+| 8 | Blind ML diagnosis | Complete |
 | 9 | Counterfactual validation | Not started |
 | 10 | Scenario minimization | Not started |
 | 11 | Regression test generation | Not started |
@@ -337,7 +337,7 @@ Not done in this phase, by design:
   producer yet (Phases 8 and 9);
 - the `TelemetryRecorder` protocol still has no implementation.
 
-## Phase 8: Blind ML diagnosis (in progress)
+## Phase 8: Blind ML diagnosis (complete)
 
 Requirements: FR-07, NFR-02. Delivered in two parts (ADR-040).
 
@@ -384,7 +384,7 @@ Measured on `large_v1`:
 Checks: 1,023 tests pass locally on Windows; ruff, format and strict mypy are clean.
 Golden scenario hashes and golden run digests are unchanged.
 
-### Part B: diagnosis models (in progress)
+### Part B: diagnosis models (complete)
 
 - **Unsupervised clustering benchmark (complete, 2026-12-22).**
   - Development-only median imputation, missingness indicators and standard scaling.
@@ -398,9 +398,14 @@ Golden scenario hashes and golden run digests are unchanged.
   - PCA scatter plots, cluster profiles and representative telemetry plots.
   - Stored assignments, model metadata and `benchmarks/clustering_results.md`.
   - CLI `autotrace-ai cluster`.
-- Classification of candidate mechanisms over the restricted features is not started.
-- The ranked-hypothesis output and held-out diagnosis evaluation of FR-07 AC2 and
-  AC3 are not complete.
+- **Ranked diagnosis (complete, 2026-12-30; ADR-045).**
+  - `train-diagnosis`: logistic regression over the restricted features, trained and
+    selected on the fault labels of development failures only.
+  - `diagnose`: blind; ranks four candidate mechanisms per failed run, each marked as a
+    hypothesis, with the trained model and with a label-free baseline (FR-07 AC2).
+  - `score-diagnosis`: a separate step that scores the stored diagnoses on validation and
+    held-out evaluation failures (FR-07 AC3). Results:
+    `benchmarks/diagnosis_results.md`.
 
 Exit criteria for this clustering increment: evaluation metrics are produced by a
 documented command; hidden labels are excluded from fitting and selection; the

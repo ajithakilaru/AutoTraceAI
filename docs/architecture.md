@@ -68,8 +68,9 @@ from the ego's own measurements.
 | `datasets` | Dataset plans (sampling, variants, faults, pairs, run keys), grouped partitions, incremental generation with resume, validation and summary statistics. `datasets.analysis` joins runs with their labels and evaluations for the exploratory notebooks. Execution layer. | 7, 8 (done) |
 | `ml` | Feature engineering ([features.md](features.md)): run signals, event-aligned windows, the restricted feature set from public telemetry, versioned feature tables, development-only imputation and scaling, grouped folds, the generated feature catalog. `ml.clustering` implements blind PCA, K-Means and HDBSCAN. Blind, except `ml.assisted`, which computes the simulator-assisted set from true kinematics and never reads labels. | 8 part A and clustering (done) |
 | `ml.autoencoder` | Optional CPU PyTorch 1D convolutional telemetry autoencoder, sequence normalization/masking, checkpointing, latent embeddings and embedding clustering. Imports PyTorch only when the optional command is invoked. Blind: assisted sequences come from a loader in `ml.assisted`. | 15 (done) |
-| `benchmarks` | Offline hidden-label evaluation of clustering. It reads fault labels only after the blind clustering model is fitted and selected, and stores its scores in the ground-truth half. | 8 clustering (done) |
-| `diagnosis` | ML models over the restricted features; ranked hypotheses. | 8 part B |
+| `benchmarks` | Offline hidden-label evaluation of clustering and of stored diagnoses. It reads fault labels only after the blind side has finished, and stores its scores in the ground-truth half. | 8 (done) |
+| `training` | Trains the supervised diagnosis model on the fault labels of development failures; refuses labels of other partitions. | 8 part B (done) |
+| `diagnosis` | Ranked hypotheses for failed runs from the restricted features, by a stored model and by a label-free baseline. Blind. | 8 part B (done) |
 | `counterfactual` | Single-factor counterfactuals; deterministic verdict rule. | 9 |
 | `minimization` | Reduce a failing scenario to a minimal reproducer. | 10 |
 | `regression` | Emit a pytest test and scenario file. | 11 |
@@ -124,6 +125,7 @@ flowchart TB
     end
 
     scoring["offline scoring of diagnoses"]
+    training["training<br/>(development labels only)"]
 
     backend -->|WorldState| obs
     obs -->|ideal observation| inject
@@ -152,6 +154,9 @@ flowchart TB
 
     diagnosis --> scoring
     lab --> scoring
+    pub --> training
+    lab -->|development runs| training
+    training -->|DiagnosisModel| diagnosis
 ```
 
 Counterfactual and minimization request new runs through the same execution loop. A
@@ -252,7 +257,7 @@ sizes are in [datasets.md](datasets.md).
   inputs.
 - Fault labels (`ground_truth.faults`, `faults`, or the `ground_truth` package root,
   which re-exports them) are imported only by `ground_truth`, `faults`,
-  `interfaces.execution`, `storage.private`, `datasets`, `benchmarks`, `cli` and
+  `interfaces.execution`, `storage.private`, `datasets`, `training`, `benchmarks`, `cli` and
   `data_dictionary`. `safety` and `telemetry` read true kinematics from
   `ground_truth.reference`, `.telemetry` and `.evaluation` but are not on the list, and
   import no ML or LLM library.

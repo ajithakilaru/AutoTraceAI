@@ -66,6 +66,7 @@ FAULT_READERS = [
     "datasets",  # dataset generation: plans faults, stores labels, reports distributions
     "data_dictionary.py",  # documents the private schemas
     "benchmarks",  # hidden-label benchmark evaluation
+    "training",  # reads the labels of development runs only (test_diagnosis.py checks)
 ]
 
 ALL_MODELS = data_dictionary.PUBLIC_MODELS + data_dictionary.PRIVATE_MODELS
@@ -74,13 +75,20 @@ ALL_MODELS = data_dictionary.PUBLIC_MODELS + data_dictionary.PRIVATE_MODELS
 UNIT_GIVEN_BY_UNIT_FIELD = {"threshold", "value"}
 # Mappings whose keys carry the unit suffix; the model validates every key.
 UNIT_GIVEN_BY_KEY = {"parameters"}
-# Clustering outputs that are not physical quantities, or whose keys are feature names
+# ML outputs and parameters that are not physical quantities, or whose keys are feature names
 # that carry the unit. Listed per model so that no other field is exempt by accident.
 NOT_A_QUANTITY = {
     ("ClusteringAssignment", "pca_coordinates"),
     ("ClusteringModelMetadata", "selected_parameters"),
     ("ClusteringModelMetadata", "explained_variance_ratio"),
     ("ClusterProfile", "feature_mean"),
+    ("RankedHypothesis", "score"),
+    ("DiagnosisModel", "imputation_values"),
+    ("DiagnosisModel", "means"),
+    ("DiagnosisModel", "scales"),
+    ("DiagnosisModel", "weights"),
+    ("DiagnosisModel", "intercepts"),
+    ("DiagnosisModel", "regularisation"),
 }
 
 
@@ -115,7 +123,7 @@ def test_importing_public_code_does_not_load_ground_truth() -> None:
         "import sys, autotrace_ai.schemas, autotrace_ai.scenarios, autotrace_ai.control, "
         "autotrace_ai.interfaces.blind, autotrace_ai.storage.public, autotrace_ai.ml, "
         "autotrace_ai.ml.pipeline, autotrace_ai.ml.preprocessing, autotrace_ai.ml.catalog, "
-        "autotrace_ai.ml.clustering; "
+        "autotrace_ai.ml.clustering, autotrace_ai.diagnosis.ranking; "
         "sys.exit(any(m.startswith(('autotrace_ai.ground_truth', 'autotrace_ai.faults')) "
         "for m in sys.modules))"
     )

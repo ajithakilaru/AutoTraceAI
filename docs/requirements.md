@@ -4,16 +4,16 @@ Each requirement has an identifier, the roadmap phase that delivers it, and acce
 criteria that can be checked by a test or an inspection. Phases are defined in
 [roadmap.md](roadmap.md).
 
-Status on 2026-12-21: these are met:
+Status on 2026-12-30: these are met:
 
 - FR-01, FR-02 (longitudinal part), FR-03, FR-04 and FR-05;
 - FR-06, including the campaigns (AC9, Phase 7);
-- FR-07 AC1 (feature extraction, Phase 8 part A);
+- FR-07 (Phase 8);
 - FR-14 to FR-17;
 - NFR-02, NFR-03, NFR-04, NFR-06, NFR-07 and NFR-08.
 
-NFR-01 is met as far as hashing and the lock file go. FR-07 AC2 and AC3 wait for the
-diagnosis models of Phase 8 part B. Everything else is planned.
+NFR-01 is met as far as hashing and the lock file go. Everything
+else is planned.
 
 ## Terms
 
@@ -151,9 +151,10 @@ The system shall identify failure patterns from public data using machine learni
   `autotrace_ai.ml` and `tests/test_boundary.py`; the simulator-assisted set in
   `ml.assisted` reads true kinematics, is not a diagnosis input, and never reads labels.
 - AC2: The output is a ranked list of candidate failure mechanisms with scores, each
-  labelled as a hypothesis.
+  labelled as a hypothesis. Met by `autotrace-ai diagnose`.
 - AC3: Evaluation against ground truth runs as a separate step, on runs held out from
-  training, and reports its metrics with the seed and configuration hash.
+  training, and reports its metrics with the seed and configuration hash. Met by
+  `autotrace-ai score-diagnosis` and `benchmarks/diagnosis_results.md`.
 
 ### FR-08 Counterfactual validation (Phase 9)
 

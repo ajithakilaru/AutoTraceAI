@@ -21,6 +21,10 @@ Commands:
   dataset: restricted (public data only) and optionally simulator-assisted features.
 * ``cluster``: cluster failed runs with K-Means or HDBSCAN, evaluate against hidden
   fault labels only in the benchmark evaluator, and write plots and a Markdown report.
+* ``autoencoder``: the same for embeddings of an optional PyTorch telemetry autoencoder.
+* ``train-diagnosis``: train the diagnosis model on the labels of development failures.
+* ``diagnose``: rank failure hypotheses of failed runs from public data only.
+* ``score-diagnosis``: score stored diagnoses against the hidden fault labels.
 
 ``compare``, ``evaluate``, ``generate-dataset`` and ``dataset-summary`` are operator
 tools of the execution layer: they read fault configurations and print true values or
@@ -57,6 +61,14 @@ from autotrace_ai.benchmarks.clustering import (
     write_pca_scatter,
     write_representative_telemetry,
 )
+from autotrace_ai.benchmarks.diagnosis import (
+    SCENARIO_BASELINE,
+    rankings_of,
+    render_diagnosis_report,
+    scenario_type_rankings,
+    score_method,
+    write_scores,
+)
 from autotrace_ai.control.controller import AccAebController
 from autotrace_ai.datasets.runner import (
     DEFAULT_MAX_PLANNED_RUNS,
@@ -66,6 +78,13 @@ from autotrace_ai.datasets.runner import (
 )
 from autotrace_ai.datasets.summary import format_summary, summarize
 from autotrace_ai.datasets.validation import validate_dataset
+from autotrace_ai.diagnosis.ranking import (
+    diagnose_label_free,
+    diagnose_supervised,
+    diagnoses_path,
+    model_path,
+    write_json,
+)
 from autotrace_ai.faults.experiment import (
     ObservedBehaviour,
     PairComparison,
@@ -91,6 +110,8 @@ from autotrace_ai.safety.report import format_requirement, metric_lines
 from autotrace_ai.safety.signature import failure_signature
 from autotrace_ai.scenarios.feasibility import ScenarioFeasibilityError
 from autotrace_ai.schemas.clustering import ClusteringFeatureSet, ClusteringMethod
+from autotrace_ai.schemas.dataset import PartitionName
+from autotrace_ai.schemas.diagnosis import DiagnosisMethod, DiagnosisModel, DiagnosisSet
 from autotrace_ai.schemas.failure import FailureSignature
 from autotrace_ai.schemas.intervention import Component, Intervention
 from autotrace_ai.schemas.io import load_json, load_scenario
@@ -105,6 +126,7 @@ from autotrace_ai.storage.layout import StoreLayout
 from autotrace_ai.storage.private import GroundTruthStore, PlanEntry
 from autotrace_ai.storage.public import PublicStore, StoreSettingsError
 from autotrace_ai.telemetry.metadata import experiment_metadata, simulation_result
+from autotrace_ai.training.diagnosis import train_diagnosis_model
 
 EXIT_OK = 0
 EXIT_SIMULATION_FAILED = 1
@@ -429,6 +451,45 @@ def _build_parser() -> argparse.ArgumentParser:
         default=Path("benchmarks/autoencoder_figures"),
         help="training, reconstruction and latent-embedding plot directory",
     )
+    for command, summary, description in (
+        (
+            "train-diagnosis",
+            "train the supervised diagnosis model",
+            "Train a classifier of failure mechanisms on the development failures of a "
+            "dataset. Reads the fault labels of development runs and of no others.",
+        ),
+        (
+            "diagnose",
+            "rank failure hypotheses of failed runs",
+            "Rank candidate mechanisms for every failed run from public data, with the "
+            "trained model and with the label-free baseline, and store the diagnoses.",
+        ),
+        (
+            "score-diagnosis",
+            "score stored diagnoses against the hidden labels",
+            "Compare stored diagnoses of validation and held-out evaluation failures with "
+            "the injected faults, and write a Markdown report.",
+        ),
+    ):
+        diagnosis_parser = commands.add_parser(command, help=summary, description=description)
+        diagnosis_parser.add_argument(
+            "--store",
+            type=Path,
+            default=DEFAULT_STORE,
+            help=f"experiment store directory (default: {DEFAULT_STORE.as_posix()})",
+        )
+        diagnosis_parser.add_argument(
+            "--dataset", help="dataset name; may be left out when the store holds one dataset"
+        )
+        if command == "diagnose":
+            diagnosis_parser.add_argument("--run", help="also print the hypotheses of this run")
+        if command == "score-diagnosis":
+            diagnosis_parser.add_argument(
+                "--report",
+                type=Path,
+                default=Path("benchmarks/diagnosis_results.md"),
+                help="Markdown report path",
+            )
     return parser
 
 
@@ -1249,6 +1310,120 @@ def _autoencoder(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _dataset_name(args: argparse.Namespace) -> str | None:
+    """Return the dataset a command refers to, or print an error and return ``None``."""
+    if not args.store.is_dir():
+        print(f"error: no experiment store at {args.store}", file=sys.stderr)
+        return None
+    with PublicStore(args.store, read_only=True) as public:
+        names = public.dataset_names()
+    if args.dataset is None and len(names) == 1:
+        return names[0]
+    if args.dataset in names:
+        return str(args.dataset)
+    problem = "choose one with --dataset" if args.dataset is None else f"no {args.dataset!r}"
+    print(f"error: {problem}; {args.store} holds: {', '.join(names)}", file=sys.stderr)
+    return None
+
+
+def _train_diagnosis(args: argparse.Namespace, name: str) -> int:
+    table, manifest = restricted_feature_table(args.store, name)
+    result = train_diagnosis_model(args.store, name, table, manifest.spec_hash)
+    path = write_json(model_path(args.store, name), result.model)
+    counts = ", ".join(f"{m.value} {count}" for m, count in result.class_counts.items())
+    print(f"trained on       : {result.model.training_run_count} development failures ({counts})")
+    for penalty, score in result.balanced_accuracy.items():
+        chosen = "  <- selected" if penalty == result.model.regularisation else ""
+        print(f"cross-validation : C={penalty:g}, balanced accuracy {score:.3f}{chosen}")
+    print(f"model            : {path}")
+    return EXIT_OK
+
+
+def _diagnose(args: argparse.Namespace, name: str) -> int:
+    path = model_path(args.store, name)
+    if not path.is_file():
+        raise ValueError(f"no trained model for {name}; run `train-diagnosis` first")
+    model = load_json(path, DiagnosisModel)
+    table, manifest = restricted_feature_table(args.store, name)
+    for diagnoses in (
+        diagnose_supervised(args.store, name, table, manifest.spec_hash, model),
+        diagnose_label_free(args.store, name, table),
+    ):
+        stored = write_json(diagnoses_path(args.store, name, diagnoses.method), diagnoses)
+        count = len(diagnoses.diagnoses)
+        print(f"{diagnoses.method.value:17}: {count} failed runs diagnosed, {stored}")
+        if args.run is None:
+            continue
+        found = next((d for d in diagnoses.diagnoses if d.run_id == args.run), None)
+        if found is None:
+            raise ValueError(f"{args.run} is not a failed run of {name}")
+        for item in found.hypotheses:
+            print(f"  {item.rank}. {item.mechanism.value:23} {item.score:.3f}  {item.status}")
+    return EXIT_OK
+
+
+def _score_diagnosis(args: argparse.Namespace, name: str) -> int:
+    rankings = {}
+    source_hashes = {}
+    for diagnosis_method in DiagnosisMethod:
+        path = diagnoses_path(args.store, name, diagnosis_method)
+        if not path.is_file():
+            raise ValueError(f"no stored diagnoses for {name}; run `diagnose` first")
+        diagnoses = load_json(path, DiagnosisSet)
+        rankings[diagnosis_method.value] = rankings_of(diagnoses)
+        source_hashes[diagnosis_method.value] = diagnoses.source_hash
+    rankings[SCENARIO_BASELINE] = scenario_type_rankings(args.store, name)
+    results = {
+        partition.value: {
+            label: score_method(args.store, name, partition, ranking)
+            for label, ranking in rankings.items()
+        }
+        for partition in (PartitionName.VALIDATION, PartitionName.EVALUATION)
+    }
+    with GroundTruthStore(args.store, read_only=True) as private:
+        config = private.dataset_config(name)
+    if config is None:
+        raise ValueError(f"the store holds no recipe of {name}")
+    write_scores(args.store, name, results)
+    steps = ("train-diagnosis", "diagnose", "score-diagnosis")
+    report = render_diagnosis_report(
+        results,
+        dataset=name,
+        commands=[f"uv run autotrace-ai {step} --dataset {name}" for step in steps],
+        source_hashes=source_hashes,
+        dataset_seed=config.seed,
+        dataset_config_hash=model_hash(config),
+    )
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    args.report.write_text(report, encoding="utf-8")
+    for label, scopes in results[PartitionName.EVALUATION.value].items():
+        scores = scopes["all failures"]
+        print(
+            f"{label:18}: first hypothesis correct in {scores.top1:.1%} of "
+            f"{scores.run_count} held-out failures"
+        )
+    print(f"report            : {args.report}")
+    return EXIT_OK
+
+
+_DIAGNOSIS_COMMANDS = {
+    "train-diagnosis": _train_diagnosis,
+    "diagnose": _diagnose,
+    "score-diagnosis": _score_diagnosis,
+}
+
+
+def _diagnosis_command(args: argparse.Namespace) -> int:
+    name = _dataset_name(args)
+    if name is None:
+        return EXIT_INVALID_INPUT
+    try:
+        return _DIAGNOSIS_COMMANDS[args.command](args, name)
+    except (ValueError, FileNotFoundError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line and return the exit code."""
     args = _build_parser().parse_args(argv)
@@ -1268,6 +1443,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cluster(args)
     if args.command == "autoencoder":
         return _autoencoder(args)
+    if args.command in _DIAGNOSIS_COMMANDS:
+        return _diagnosis_command(args)
     return EXIT_INVALID_INPUT  # pragma: no cover - argparse rejects unknown commands
 
 

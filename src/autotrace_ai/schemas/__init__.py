@@ -26,6 +26,14 @@ from autotrace_ai.schemas.dataset import (
     PartitionName,
     SamplingMethod,
 )
+from autotrace_ai.schemas.diagnosis import (
+    Diagnosis,
+    DiagnosisMethod,
+    DiagnosisModel,
+    DiagnosisSet,
+    Mechanism,
+    RankedHypothesis,
+)
 from autotrace_ai.schemas.failure import (
     FailureMode,
     FailureSignature,
@@ -87,6 +95,10 @@ __all__ = [
     "ControllerStatus",
     "CounterfactualExperiment",
     "DatasetManifest",
+    "Diagnosis",
+    "DiagnosisMethod",
+    "DiagnosisModel",
+    "DiagnosisSet",
     "EgoState",
     "ExecutionStatus",
     "ExperimentMetadata",
@@ -96,8 +108,10 @@ __all__ = [
     "Intervention",
     "Investigation",
     "LaneChangeEvent",
+    "Mechanism",
     "PartitionContents",
     "PartitionName",
+    "RankedHypothesis",
     "RequirementSet",
     "SafetyEvaluationConfig",
     "SafetyMetric",

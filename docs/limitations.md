@@ -16,8 +16,8 @@ in every phase.
 
 - On 2026-12-21 interpretable features can also be extracted from stored runs, in a
   restricted set (controller-accessible signals) and a simulator-assisted set, and the
-  1,998-run `large_v1` dataset has been analysed (Phase 8, part A). No diagnosis model
-  exists yet (Phase 8, part B).
+  1,998-run `large_v1` dataset has been analysed (Phase 8, part A). Since
+  2026-12-30 failed runs can be diagnosed with ranked hypotheses (Phase 8, part B).
 - The three original example scenarios complete nominally with the v1_clean tuning; a
   constant-speed ego collides in all three. Every sample fault configuration has been run.
   Collisions occur with F01 1.5 s, F02 +8 m and F03 2.0 s in specific scenarios. One
@@ -207,7 +207,18 @@ Details in [datasets.md](datasets.md).
 ## Diagnosis and machine learning
 
 - Training and evaluation data come from the same simulator and the same fault
-  generators. Reported accuracy is therefore an upper bound on what could be expected elsewhere.
+  generators. Expect lower accuracy elsewhere.
+- The supervised diagnosis learns from development labels, so it recognises only the
+  three injected fault families. A new kind of malfunction is still assigned to one of the
+  four mechanisms; there is no "unknown" answer. Its scores are not calibrated
+  probabilities.
+- The diagnosis is scored against the *injected* fault, which need not have caused the
+  failure: many scenarios fail without a fault too. The report therefore also scores the
+  runs whose scenario passes without the fault. That subset is small.
+- The label-free baseline uses features that were chosen with the fault families in mind.
+  Its suspicion level (0.9) is a research assumption, fixed before any scoring.
+- The evaluation partition of `large_v1` has now been scored for the diagnosis. A later
+  model that is changed in response to those scores needs fresh held-out data.
 - The diagnosis is blind to fault labels, but the developer who designs the features
   knows which fault families exist. That knowledge leaks into feature design: several
   restricted features (the relative-speed lag, the brake command residual and the

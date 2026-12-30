@@ -16,8 +16,9 @@ regression tests.
 >   FAIL or INVALID.
 >
 > Telemetry storage and feature engineering are implemented. An unsupervised
-> clustering benchmark now compares K-Means and HDBSCAN over restricted and
-> simulator-assisted features. Ranked diagnosis, counterfactual validation, the
+> clustering benchmark compares K-Means and HDBSCAN over restricted and
+> simulator-assisted features, and failed runs get a ranked list of failure
+> hypotheses. Counterfactual validation, the
 > agent workflow and the dashboard are not implemented yet. See the
 > [roadmap](docs/roadmap.md).
 
@@ -39,7 +40,8 @@ flowchart LR
 
 A diagnosis is only a hypothesis until a counterfactual simulation supports it. The
 diagnosis stage never sees which fault was injected; that label is kept in a separate
-ground-truth store and is used only to score the diagnosis afterwards.
+ground-truth store. The model is trained on the labels of development runs only; the labels
+of all other runs are used only to score the diagnosis afterwards.
 
 ## What exists today
 
@@ -99,13 +101,17 @@ ground-truth store and is used only to score the diagnosis afterwards.
   restoration settings are excluded and the exclusion is tested; imputation and scaling
   are fitted on development data only. Three executed notebooks in
   [notebooks](notebooks) report the findings. See [docs/features.md](docs/features.md)
-  and the [feature catalog](docs/feature_catalog.md). Diagnosis models come next.
+  and the [feature catalog](docs/feature_catalog.md).
 - **Unsupervised failure clustering benchmark** over held-out failed runs. K-Means
   and scikit-learn HDBSCAN are selected from development and validation failures,
   then evaluated with hidden fault labels only by the benchmark evaluator. The
   report compares restricted and simulator-assisted features and includes PCA
   scatter plots, cluster profiles and representative telemetry. See
   [benchmarks/clustering_results.md](benchmarks/clustering_results.md).
+- **Ranked failure diagnosis.** Each failed run gets four candidate mechanisms in order,
+  each marked as a hypothesis, from a classifier trained on development labels and from a
+  label-free baseline. Held-out results, with their weak spots, are in
+  [benchmarks/diagnosis_results.md](benchmarks/diagnosis_results.md).
 
 ```bash
 uv run autotrace-ai simulate configs/scenarios/emergency_braking.json --plot data/plots/emergency_braking.png
@@ -117,6 +123,9 @@ uv run autotrace-ai generate-dataset configs/datasets/initial_v1.json
 uv run autotrace-ai dataset-summary --validate --deep
 uv run autotrace-ai extract-features --dataset initial_v1 --assisted
 uv run autotrace-ai cluster --store data/store --dataset large_v1 --feature-set both --method both
+uv run autotrace-ai train-diagnosis --dataset large_v1
+uv run autotrace-ai diagnose --dataset large_v1
+uv run autotrace-ai score-diagnosis --dataset large_v1
 uv run --extra cpu autotrace-ai autoencoder --dataset large_v1
 ```
 
