@@ -590,7 +590,7 @@ A candidate failure mechanism, stated before it is tested.
 | `hypothesis_id` | string | - | matches `^h[0-9]{1,3}$` | required | Identifier within the investigation. |
 | `kind` | HypothesisKind | - | - | required | What is claimed. |
 | `components` | list of Component | - | length ≤ 2 | required | Suspected components, sorted. Empty for scenario_difficulty. |
-| `statement` | string | - | length ≥ 1, length ≤ 300 | required | The claim in words. |
+| `statement` | string | - | length ≥ 1, length ≤ 300 | required | The claim to test, in words. Not a result. |
 | `suspicion` | float | - | ≥ 0, ≤ 1 | required | How strongly telemetry points to it; only orders the tests, no probability. |
 | `indicators` | list of TelemetryIndicator | - | - | `[]` | Telemetry the suspicion is based on. |
 

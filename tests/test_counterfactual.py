@@ -273,6 +273,17 @@ def test_real_result_depends_on_public_behaviour_only() -> None:
     assert dormant == without
 
 
+def test_the_report_never_states_a_claim_without_its_status() -> None:
+    result = cached_real("stop_and_go", BIAS)[0].result
+    lines = render_report(result).splitlines()
+    label = {SUPPORTED: "SUPPORTED", NOT_SUPPORTED: "NOT_SUPPORTED"}
+    for hypothesis, finding in zip(result.hypotheses, result.findings, strict=True):
+        assert " may " in hypothesis.statement
+        stated = [line for line in lines if hypothesis.statement in line]
+        assert len(stated) == 1
+        assert f"| {label[finding.status]} |" in stated[0]
+
+
 def test_simulator_answers_with_public_data_only() -> None:
     with HighwayEnvBackend() as backend:
         simulator = HiddenRunSimulator(
