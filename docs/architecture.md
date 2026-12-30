@@ -71,7 +71,7 @@ from the ego's own measurements.
 | `benchmarks` | Offline hidden-label evaluation of clustering and of stored diagnoses. It reads fault labels only after the blind side has finished, and stores its scores in the ground-truth half. | 8 (done) |
 | `training` | Trains the supervised diagnosis model on the fault labels of development failures; refuses labels of other partitions. | 8 part B (done) |
 | `diagnosis` | Ranked hypotheses for failed runs from the restricted features, by a stored model and by a label-free baseline. Blind. | 8 part B (done) |
-| `counterfactual` | Single-factor counterfactuals; deterministic verdict rule. | 9 |
+| `counterfactual` | Blind investigation engine: hypotheses from telemetry, component repairs, evidence, findings, strategies and the public report. Reaches the simulator only through `interfaces.blind.CounterfactualSimulator`. | 9 (done) |
 | `minimization` | Reduce a failing scenario to a minimal reproducer. | 10 |
 | `regression` | Emit a pytest test and scenario file. | 11 |
 | `agents` | LangGraph workflow and typed tools; deterministic fallback policy; reports. | 12 |
@@ -164,8 +164,11 @@ counterfactual intervenes on a suspected mechanism through a public `Interventio
 which names components (brake actuation, distance sensing, relative speed sensing),
 never faults. The execution layer turns a configured fault on a restored component off
 without saying whether there was one. The run's outcome is the only evidence the
-requester gets (see [faults.md](faults.md#component-interventions)). How the blind side
-submits such a request and receives the public result is a design task of Phase 9.
+requester gets (see [faults.md](faults.md#component-interventions)). The blind engine calls
+`CounterfactualSimulator.run(scenario, intervention, run_id)` and receives an `ObservedRun`:
+public telemetry, verdict and failure signature. `faults.counterfactual.HiddenRunSimulator`
+implements it and keeps the hidden setup and the true metrics to itself (see
+[counterfactual.md](counterfactual.md)).
 
 ## One control step
 
@@ -320,8 +323,8 @@ This path is designed but not built or tested; see the roadmap.
 stateDiagram-v2
     [*] --> Hypothesis: proposed by diagnosis
     Hypothesis --> Supported: counterfactual removes the failure
-    Hypothesis --> NotSupported: counterfactual leaves the failure unchanged
-    Hypothesis --> Inconclusive: mixed or insufficient evidence
+    Hypothesis --> NotSupported: repair has no effect, or the scenario fails anyway
+    Hypothesis --> Inconclusive: partial effect, unusable run or not tested
     Supported --> [*]
     NotSupported --> [*]
     Inconclusive --> [*]

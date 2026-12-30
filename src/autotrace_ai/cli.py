@@ -22,6 +22,7 @@ Commands:
 * ``cluster``: cluster failed runs with K-Means or HDBSCAN, evaluate against hidden
   fault labels only in the benchmark evaluator, and write plots and a Markdown report.
 * ``autoencoder``: the same for embeddings of an optional PyTorch telemetry autoencoder.
+* ``investigate``: test failure hypotheses of a failed run by counterfactual simulation.
 * ``train-diagnosis``: train the diagnosis model on the labels of development failures.
 * ``diagnose``: rank failure hypotheses of failed runs from public data only.
 * ``score-diagnosis``: score stored diagnoses against the hidden fault labels.
@@ -70,6 +71,13 @@ from autotrace_ai.benchmarks.diagnosis import (
     write_scores,
 )
 from autotrace_ai.control.controller import AccAebController
+from autotrace_ai.counterfactual.engine import (
+    InterventionIsolationError,
+    NotAFailureError,
+    investigation_id,
+    summarise,
+)
+from autotrace_ai.counterfactual.report import conclusion_text, finding_rows
 from autotrace_ai.datasets.runner import (
     DEFAULT_MAX_PLANNED_RUNS,
     DatasetConflictError,
@@ -85,6 +93,17 @@ from autotrace_ai.diagnosis.ranking import (
     model_path,
     write_json,
 )
+from autotrace_ai.faults.counterfactual import (
+    OPERATOR_REPORT_FILE,
+    REPORT_FILE,
+    RESULT_FILE,
+    load_investigation,
+    observe_original,
+    run_investigation,
+    safety_comparison,
+    save_investigation,
+    stored_run,
+)
 from autotrace_ai.faults.experiment import (
     ObservedBehaviour,
     PairComparison,
@@ -93,7 +112,9 @@ from autotrace_ai.faults.experiment import (
     run_pair,
 )
 from autotrace_ai.ground_truth.dataset import DatasetConfig, PlanStatus
+from autotrace_ai.ground_truth.evaluation import SafetyEvaluation
 from autotrace_ai.ground_truth.faults import ExperimentSpec, FaultConfig, FaultType
+from autotrace_ai.ground_truth.investigation import HiddenSetup
 from autotrace_ai.ground_truth.reference import WorldState
 from autotrace_ai.hashing import model_hash, sha256_hex
 from autotrace_ai.interfaces.blind import DrivingController
@@ -113,9 +134,19 @@ from autotrace_ai.schemas.clustering import ClusteringFeatureSet, ClusteringMeth
 from autotrace_ai.schemas.dataset import PartitionName
 from autotrace_ai.schemas.diagnosis import DiagnosisMethod, DiagnosisModel, DiagnosisSet
 from autotrace_ai.schemas.failure import FailureSignature
-from autotrace_ai.schemas.intervention import Component, Intervention
+from autotrace_ai.schemas.intervention import (
+    Component,
+    EnvironmentChange,
+    EnvironmentChangeKind,
+    Intervention,
+)
+from autotrace_ai.schemas.investigation import (
+    InvestigationConfig,
+    InvestigationStrategy,
+    ObservedRun,
+)
 from autotrace_ai.schemas.io import load_json, load_scenario
-from autotrace_ai.schemas.safety import RequirementSet, SafetyEvaluationConfig
+from autotrace_ai.schemas.safety import RequirementSet, SafetyEvaluationConfig, Verdict
 from autotrace_ai.schemas.scenario import ControllerParameters, ScenarioConfig
 from autotrace_ai.simulation.controllers import ConstantAccelerationController
 from autotrace_ai.simulation.errors import SimulationError
@@ -134,6 +165,75 @@ EXIT_INVALID_INPUT = 2
 
 DEFAULT_STORE = Path("data/store")
 """Default experiment store of the dataset commands (git-ignored)."""
+
+
+def _add_investigate_parser(
+    commands: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    parser = commands.add_parser(
+        "investigate",
+        help="test failure hypotheses of a failed run by counterfactual simulation",
+        description="Reproduce a failed run, then re-run its unchanged scenario with single "
+        "components restored to nominal, and report which repairs remove the failure. The "
+        "investigation never sees which fault was injected. Give a scenario file, optionally "
+        "with synthetic faults, or a run of an experiment store.",
+    )
+    parser.add_argument("scenario", type=Path, nargs="?", help="scenario JSON file")
+    parser.add_argument(
+        "--fault",
+        type=Path,
+        action="append",
+        default=[],
+        help="synthetic fault to inject into the original run; repeat for several components",
+    )
+    parser.add_argument("--store", type=Path, help="experiment store that holds the failed run")
+    parser.add_argument("--run", help="run identifier in that store")
+    parser.add_argument(
+        "--strategy",
+        choices=[s.value for s in InvestigationStrategy],
+        default=InvestigationStrategy.RULE_GUIDED.value,
+        help="order of the tests (default: rule_guided)",
+    )
+    parser.add_argument(
+        "--strategy-seed", type=int, default=0, help="seed of the random strategy (default: 0)"
+    )
+    parser.add_argument(
+        "--budget",
+        type=int,
+        default=InvestigationConfig().max_simulations,
+        help="most simulations to run, the reproduction included (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--pairs",
+        action="store_true",
+        help="also repair pairs of components if no single repair removes the failure",
+    )
+    parser.add_argument(
+        "--larger-gap",
+        type=float,
+        metavar="M",
+        help="also run an easier scenario with this much more initial gap, as context",
+    )
+    parser.add_argument(
+        "--gentler-braking",
+        type=float,
+        metavar="FACTOR",
+        help="also run an easier scenario with traffic braking scaled by this factor below 1",
+    )
+    parser.add_argument(
+        "--stop-at-first-support",
+        action="store_true",
+        help="stop once a repair removes the failure; other components stay untested",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("data/investigations"),
+        help="folder for the results (default: data/investigations)",
+    )
+    parser.add_argument(
+        "--rerun", action="store_true", help="simulate again even if the result is stored"
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -451,6 +551,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=Path("benchmarks/autoencoder_figures"),
         help="training, reconstruction and latent-embedding plot directory",
     )
+    _add_investigate_parser(commands)
     for command, summary, description in (
         (
             "train-diagnosis",
@@ -1310,6 +1411,127 @@ def _autoencoder(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _investigation_config(args: argparse.Namespace) -> InvestigationConfig:
+    changes = []
+    if args.larger_gap is not None:
+        changes.append(
+            EnvironmentChange(
+                kind=EnvironmentChangeKind.LARGER_INITIAL_GAP, gap_increase_m=args.larger_gap
+            )
+        )
+    if args.gentler_braking is not None:
+        changes.append(
+            EnvironmentChange(
+                kind=EnvironmentChangeKind.GENTLER_BRAKING, braking_scale=args.gentler_braking
+            )
+        )
+    return InvestigationConfig(
+        strategy=InvestigationStrategy(args.strategy),
+        strategy_seed=args.strategy_seed,
+        max_simulations=args.budget,
+        test_pairs=args.pairs,
+        environment_changes=tuple(changes),
+        stop_at_first_support=args.stop_at_first_support,
+    )
+
+
+def _investigate(args: argparse.Namespace) -> int:
+    from_file = args.scenario is not None and args.store is None and args.run is None
+    from_store = (
+        args.scenario is None and args.store is not None and args.run is not None and not args.fault
+    )
+    if from_file == from_store:
+        print(
+            "error: give either a scenario file, optionally with --fault, or --store and --run",
+            file=sys.stderr,
+        )
+        return EXIT_INVALID_INPUT
+    started = time.perf_counter()
+    try:
+        config = _investigation_config(args)
+        original: tuple[ObservedRun, SafetyEvaluation] | None = None
+        if from_store:
+            if not args.store.is_dir():
+                raise ValueError(f"no experiment store at {args.store}")
+            setup, observed, evaluation = stored_run(args.store, args.run)
+            original = (observed, evaluation)
+        else:
+            faults = tuple(load_json(path, FaultConfig) for path in args.fault)
+            setup = HiddenSetup(
+                scenario=load_scenario(args.scenario),
+                faults=faults or (FaultConfig(fault_type=FaultType.NOMINAL),),
+            )
+        with HighwayEnvBackend() as backend:
+            if original is None:
+                original = observe_original(setup, backend)
+            observed = original[0]
+            if observed.verdict is not Verdict.FAIL or observed.result is None:
+                raise NotAFailureError(
+                    "only failed runs can be investigated; the verdict is "
+                    f"{observed.verdict.value.upper()}"
+                    + (f" ({observed.error})" if observed.error else "")
+                )
+            summary = summarise(observed.result.metadata.run_id, observed)
+            root = args.output / investigation_id(summary, config)
+            stored = None
+            if not args.rerun and (root / "public" / RESULT_FILE).is_file():
+                stored = load_investigation(root)
+            if stored is not None and stored[1].setup == setup:
+                result, hidden = stored
+            else:
+                outcome, observed, hidden = run_investigation(
+                    setup, backend, config, original=original
+                )
+                save_investigation(args.output, outcome, observed, hidden)
+                result, stored = outcome.result, None
+    except FileNotFoundError as exc:
+        print(f"error: file not found: {exc.filename}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    except ValidationError as exc:
+        print(f"error: invalid input:\n{exc}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    except KeyError as exc:
+        print(f"error: {args.store} holds no run {exc}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    except InterventionIsolationError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_SIMULATION_FAILED
+    lines = [
+        f"investigation : {result.investigation_id}"
+        + ("" if stored is None else " (stored result; --rerun simulates again)"),
+        f"original run  : {result.original.run_id}, violated "
+        f"{', '.join(result.original.violated_requirement_ids)}",
+        f"scenario hash : {result.original.scenario_hash}",
+        f"seed          : {result.original.seed}",
+        f"reproduced    : {'yes, bit for bit' if result.reproduced else 'NO'}",
+        f"strategy      : {result.config.strategy.value}, {result.simulations_used} of at most "
+        f"{result.config.max_simulations} simulations, {result.termination.value}",
+        "",
+        "findings:",
+    ]
+    lines.extend(
+        f"  {number:3} {subject:42} {status:14} {why}"
+        for number, subject, status, why in finding_rows(result)
+    )
+    lines += ["", f"conclusion    : {conclusion_text(result)}"]
+    lines.extend(f"open          : {note}" for note in result.ambiguities)
+    lines += [
+        "",
+        "true safety metrics (operator only; not seen by the investigation):",
+        safety_comparison(result, hidden),
+        "",
+        "note          : supported means contributing in this scenario, not a sole root cause",
+        f"public report : {root / 'public' / REPORT_FILE}",
+        f"ground truth  : {root / 'ground_truth' / OPERATOR_REPORT_FILE}",
+        f"wall time     : {time.perf_counter() - started:.2f} s",
+    ]
+    print("\n".join(lines))
+    return EXIT_OK
+
+
 def _dataset_name(args: argparse.Namespace) -> str | None:
     """Return the dataset a command refers to, or print an error and return ``None``."""
     if not args.store.is_dir():
@@ -1443,6 +1665,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cluster(args)
     if args.command == "autoencoder":
         return _autoencoder(args)
+    if args.command == "investigate":
+        return _investigate(args)
     if args.command in _DIAGNOSIS_COMMANDS:
         return _diagnosis_command(args)
     return EXIT_INVALID_INPUT  # pragma: no cover - argparse rejects unknown commands

@@ -204,6 +204,29 @@ Details in [datasets.md](datasets.md).
   regenerated deliberately when simulated behaviour or the run keys change; a test
   fails until it is.
 
+## Counterfactual investigation
+
+- A supported factor is one whose repair removes *this* failure in *this* scenario. It is
+  not proof of a sole root cause, and nothing is claimed about other scenarios.
+- Only three components can be repaired, and a repair makes a component ideal. A mechanism
+  outside them shows up as scenario difficulty or as inconclusive.
+- The verdict is binary. A repair that lifts a metric just over its threshold counts as
+  removing the failure. The true margins are in the operator's table, not in the evidence.
+- The simulator is deterministic, so one run per intervention is enough here. With a
+  stochastic simulator the rule would need repeated runs.
+- The scripted scenarios draw no random numbers and traffic does not react to the ego.
+  Preserving the seed and the traffic script is therefore exact, but it has not been
+  exercised with random or reactive traffic.
+- A remaining failure counts as reduced if it comes at least 0.5 s later. This value, and
+  the thresholds of the telemetry indicators, are research assumptions. The indicators were
+  chosen with the fault families in mind; they affect only the order of the tests.
+- A constant distance bias is visible in telemetry only when the run ends in a collision.
+- Pairs are tested only on request, and only if no single repair removes the failure. An
+  interaction of all three components is reported as inconclusive.
+- An investigation can name a component as soon as its repair changes the run. This is what
+  an intervention is for, but it is stronger access than a passive diagnosis has, so its
+  findings must not be compared with the accuracy of the classifier.
+
 ## Diagnosis and machine learning
 
 - Training and evaluation data come from the same simulator and the same fault

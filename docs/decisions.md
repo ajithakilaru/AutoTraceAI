@@ -1012,3 +1012,38 @@ Decision:
 Consequences: The model file in the public half carries information about development
 labels, by design. The evaluation partition of `large_v1` has been scored once; it cannot
 serve as untouched data for a model that is changed because of the result.
+
+## ADR-046: Blind counterfactual engine with a self-checking record
+
+Date: 2026-12-30. Status: Accepted.
+
+Context: FR-08 asks for failure hypotheses to be tested by simulation. The engine must
+choose interventions without knowing the injected fault, and its findings must follow from
+actual runs.
+
+Decision:
+
+- The engine is blind. It asks for runs through the protocol `CounterfactualSimulator` and
+  gets back public telemetry, the verdict and the failure signature. The implementation in
+  `faults.counterfactual` holds the hidden setup.
+- True safety metrics are not part of the evidence, because a true distance next to an
+  observed one would reveal a sensing fault. The oracle's metric comparison is written to
+  the ground-truth half after the investigation, for the operator.
+- A finding is derived from the runs by pure functions next to the schemas, and the models
+  apply them again on every load. A status that does not follow is rejected.
+- A repair that changes the run but not the failure is inconclusive, not "not supported":
+  the component acted and may contribute jointly. It is "not supported" if the repair has
+  no effect, or if the scenario fails with every component nominal anyway. A first version
+  marked such components as not supported, which contradicted the joint finding of a pair.
+- Easier environments are recorded as context and never change a status.
+- Nothing is tested unless the original telemetry repeats bit for bit.
+- `Intervention` was left as it is, because run keys and stored labels contain it.
+  Environment changes are a separate schema.
+- An investigation is written to its own folder with the layout of a store. A store the
+  original comes from is opened read-only.
+- Several faults at once are injected by chaining the existing injector. Dataset recipes
+  and labels still hold one fault per run.
+
+Consequences: An investigation costs five runs without pairs, a few seconds for the
+example scenarios. Results are stored under an identifier that covers the telemetry, the
+settings and the package version, so an identical request is answered from disk.

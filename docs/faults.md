@@ -62,9 +62,10 @@ no fault, bias, delay, true or applied value.
 | F02 | `distance_observation_bias` | `distance_sensing` | `bias_m` | [−20, 20] m, not 0 | perceived gap to the lead |
 | F03 | `relative_velocity_observation_delay` | `relative_speed_sensing` | `delay_s` | (0, 2] s | perceived relative speed of the lead |
 
-Every mechanism is inactive before `activation_time_s` (default 0). A run has at most
-one fault, with a constant severity from its activation on. The mapping from fault
-to component (`FAULT_COMPONENT`) is private to the execution layer.
+Every mechanism is inactive before `activation_time_s` (default 0). A dataset run has at
+most one fault; an investigation can also inject one per component at once
+(`faults/composite.py`). Each fault has a constant severity from its activation on. The mapping
+from fault to component (`FAULT_COMPONENT`) is private to the execution layer.
 
 ### F01 braking response delay
 
@@ -141,7 +142,8 @@ for the whole run and does not tell the requester whether one was configured.
   counterfactual test should.
 - The hidden label records the intervention (`ExperimentGroundTruth.intervention`).
 
-Try it with `autotrace-ai compare ... --restore distance_sensing`.
+Try it with `autotrace-ai compare ... --restore distance_sensing`. `autotrace-ai investigate`
+uses it to test hypotheses; see [counterfactual.md](counterfactual.md).
 
 ## Recorded signals
 

@@ -30,6 +30,9 @@ uv run autotrace-ai dataset-summary --validate --deep   # counts, distributions,
 uv run autotrace-ai extract-features --dataset large_v1 --assisted   # versioned feature tables (cached)
 uv run autotrace-ai cluster --dataset large_v1   # clustering benchmark (benchmarks/clustering_results.md)
 uv run --extra cpu autotrace-ai autoencoder --dataset large_v1   # needs the `cluster` results first
+uv run autotrace-ai investigate configs/scenarios/stop_and_go.json --fault configs/faults/distance_observation_bias.json   # counterfactual investigation into data/investigations
+uv run autotrace-ai investigate --store data/store --run <id>   # investigate a stored failed run (store is read-only)
+uv run python examples/counterfactual_demo.py docs/counterfactual_demo.md   # regenerate the demonstration (a test compares it)
 uv run autotrace-ai train-diagnosis --dataset large_v1   # reads development labels only
 uv run autotrace-ai diagnose --dataset large_v1   # blind; add --run <id> to print one run
 uv run autotrace-ai score-diagnosis --dataset large_v1   # benchmarks/diagnosis_results.md
@@ -76,6 +79,11 @@ never hard-code path separators.
 - `src/autotrace_ai/diagnosis/`: blind ranking of failure hypotheses, by a stored model
   and by a label-free baseline. `src/autotrace_ai/training/`: trains that model on the
   labels of development failures.
+- `src/autotrace_ai/counterfactual/`: the blind investigation engine
+  (`docs/counterfactual.md`). It asks for runs through the `CounterfactualSimulator`
+  protocol only. `src/autotrace_ai/faults/counterfactual.py` is the execution side that
+  holds the hidden setup. The status rules live in `schemas/investigation.py`, whose
+  models reject a status that does not follow from its evidence; keep it that way.
 - `src/autotrace_ai/benchmarks/`: offline scoring against hidden fault labels. Its results
   derive from labels, so they are stored in the ground-truth half only.
 - `configs/`: project settings (YAML) and example scenarios, controller tunings,
@@ -159,8 +167,8 @@ never hard-code path separators.
 - Missing or invalid metric values must never produce PASS: they make a requirement
   UNDETERMINED and the run INVALID (see `docs/safety_metrics.md`). Safety thresholds are
   project-specific research assumptions; document each one as such.
-- Label every finding as one of: **hypothesis**, **supported contributing factor**, or
-  **inconclusive**. Only counterfactual evidence promotes a hypothesis to a supported
+- Label every finding as one of: **hypothesis**, **supported contributing factor**,
+  **not supported** or **inconclusive**. An easier environment never supports a component. Only counterfactual evidence promotes a hypothesis to a supported
   contributing factor. Do not write "root cause" for something that was not shown.
 - Do not fabricate benchmark results. Report only numbers produced by code in this
   repository, with the command, seed and configuration hash that produced them.

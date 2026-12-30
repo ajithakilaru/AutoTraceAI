@@ -2,7 +2,9 @@
 
 from typing import Protocol, runtime_checkable
 
-from autotrace_ai.schemas.scenario import ControllerConfig
+from autotrace_ai.schemas.intervention import Intervention
+from autotrace_ai.schemas.investigation import ObservedRun
+from autotrace_ai.schemas.scenario import ControllerConfig, ScenarioConfig
 from autotrace_ai.schemas.telemetry import ControllerAction, ControllerStatus, VehicleObservation
 
 
@@ -36,5 +38,24 @@ class DrivingController(Protocol):
 
         Recorded in the telemetry next to the command. ``None`` before the first
         :meth:`act` and for controllers without internal state.
+        """
+        ...
+
+
+@runtime_checkable
+class CounterfactualSimulator(Protocol):
+    """Runs counterfactuals of one original run on request of a blind investigation.
+
+    The implementation belongs to the execution layer and holds the hidden configuration
+    of the original run. The caller names what to change and gets back the public record
+    of the run, the oracle's verdict and the failure signature, and nothing else.
+    """
+
+    def run(
+        self, scenario: ScenarioConfig, intervention: Intervention, *, run_id: str
+    ) -> ObservedRun:
+        """Simulate ``scenario`` with the components of ``intervention`` nominal.
+
+        A simulation that fails gives an ``invalid`` run, never a substitute result.
         """
         ...
