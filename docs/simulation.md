@@ -90,6 +90,7 @@ All changes are made in the adapter module; HighwayEnv itself is not modified.
 |---|---|
 | Speed is floored at zero after each physics step. | HighwayEnv's kinematic model has no standstill: a braking vehicle integrates into reverse (verified: −1.5 m/s after braking past zero). |
 | Length, width and maximum speed come from each `VehicleConfig`. | HighwayEnv defaults to 5 m × 2 m and caps every vehicle at 40 m/s. |
+| The vehicle step uses `simulation.portable_math` instead of numpy's trigonometry. | The last digit of `sin`, `cos` and their relatives depends on the operating system and the processor (ADR-042). A contract test compares the step with HighwayEnv's own. |
 | Traffic actors follow the scenario events, not IDM/MOBIL. | Scenarios must be scripted and repeatable. |
 | The physics loop counts steps from the schema and stops at the ego collision. | See above. |
 | `step` computes no HighwayEnv observation and no reward. | Unused; the pandas-based `Kinematics` observation took about 95 % of run time. |

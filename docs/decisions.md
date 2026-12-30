@@ -882,3 +882,104 @@ Phase numbers do not change.
 
 Consequences: FR-07 is partly met. AC1 (feature extraction reads public data only) is
 met. AC2 (ranked hypotheses) and AC3 (held-out evaluation) wait for Part B.
+
+## ADR-041: Optional PyTorch in checks, and a blind autoencoder module
+
+Date: 2026-12-30. Status: Accepted.
+
+Context: PyTorch is an optional extra (ADR-002), but the autoencoder tests imported it
+unconditionally and CI did not install it. Its package index was also open to every
+dependency, which moved unrelated packages to that index and downgraded some. The
+autoencoder module opened the ground-truth store, and clustering scores computed from
+fault labels were written to the public half.
+
+Decision:
+
+- CI installs the `cpu` extra. Without it, the autoencoder tests are skipped and the
+  type check still passes, through mypy overrides limited to `torch` and
+  `ml.autoencoder`.
+- The PyTorch index is `explicit`: only `torch` comes from it.
+- `ml.autoencoder` is a blind module. `ml.assisted` supplies true-kinematics sequences
+  through a loader that the caller passes in, and names the columns it reads.
+- Benchmark results that use fault labels are stored in the ground-truth half, for
+  restricted features too.
+
+Consequences: Every `ml` module except `ml.assisted` is checked as blind, and a test
+fails when a new one is not listed. Without PyTorch, `warn_unused_ignores` cannot hold
+for the autoencoder module, so unused ignore comments there go unreported.
+
+## ADR-042: Portable trigonometry for simulated states
+
+Date: 2026-12-30. Status: Accepted.
+
+Context: CI failed on Linux because the regenerated sample dataset differed from the
+committed one in all six cut-in runs, by one unit in the last place. Replaying the
+27,236 trigonometric calls of the three nominal runs on Linux gave another last digit in
+18 of them: 17 in the steering of scripted lane changes (`math.sin`, `math.cos`,
+`math.atan2`) and one in HighwayEnv's vehicle step (`numpy.cos`). Injecting the 17 values
+into a Windows run reproduced the first differing step and value of the CI failure.
+
+Decision:
+
+- `simulation.portable_math` implements the functions with basic IEEE 754 arithmetic,
+  after FDLIBM. The adapter uses it for every simulated state and repeats HighwayEnv's
+  `Vehicle.step` with it.
+- The exact comparison stays; no tolerance is introduced.
+- The package version becomes 0.1.1, because equal run keys must mean equal runs
+  (ADR-035). The sample dataset and the two cut-in golden runs were regenerated.
+
+Consequences: Datasets generated with 0.1.0 keep their identifiers and are never mixed
+with new runs. `Vehicle.step` is now copied code: a contract test compares it with the
+installed HighwayEnv. A test pins the exact bits of the functions on both CI platforms.
+
+## ADR-043: Autoencoder that keeps the time axis, compared through one pipeline
+
+Date: 2026-12-30. Status: Accepted.
+
+Context: The first autoencoder averaged the encoded sequence over time and repeated one
+vector in the decoder, so away from the window edges its output was constant. Its error
+on held-out `large_v1` runs was 0.636, against 0.655 for the best flat line per run. The
+shape tests passed. It was also compared with the engineered features after one training
+seed, with another K-Means selection rule.
+
+Decision:
+
+- Two strided convolutions, then a linear layer over all remaining time positions; the
+  decoder mirrors the encoder. The latent size stays 24.
+- Learned embeddings are laid out as a feature table and clustered by
+  `ml.clustering.cluster_dataset`, the same code the engineered features use.
+- The report gives the held-out error next to the flat-line error, and the mean and
+  range over three training seeds. Its findings are derived from the values.
+- Checkpoints carry an architecture version and are loaded without executing pickled code.
+
+Consequences: The held-out error on `large_v1` is 0.013 to 0.014. All six trainings
+reached the limit of 300 epochs, with nearly flat validation loss. Agreement of the
+clusters with the fault labels stays near chance (mean ARI 0.022 to 0.045), while
+agreement with the scenario family is high (0.483 to 0.635): describing the motion well
+is not the same as isolating a fault. Version 1 checkpoints are rejected.
+
+## ADR-044: Failure clustering and its benchmark
+
+Date: 2026-12-30. Status: Accepted. Records decisions taken on 2026-12-22 and a
+correction of the report.
+
+Context: Phase 8 part B starts with unsupervised structure in failed runs, before any
+diagnosis model. The blind side may fit and select models but must not see fault labels.
+
+Decision:
+
+- `ml.clustering` is blind. It clusters failed runs with K-Means and HDBSCAN after
+  development-fitted imputation, scaling and PCA. PCA size and cluster parameters are
+  selected on development and validation failures by silhouette, for HDBSCAN minus a
+  quarter of the noise rate.
+- `benchmarks.clustering` alone reads fault labels, after fitting. Scenario agreement is
+  always reported next to fault agreement.
+- Silhouette is computed in the PCA space the model clustered in. The first report used
+  only the first two dimensions, which gave 0.374 instead of 0.644 for assisted HDBSCAN.
+  Assignments therefore store every coordinate (result schema version 2).
+- Findings in the report are derived from the values. The first version contained fixed
+  sentences that would have been wrong for other data.
+
+Consequences: HDBSCAN is transductive, so its held-out assignments are not predictions.
+Results stored in the older format must be regenerated with `autotrace-ai cluster`; the
+`autoencoder` command says so before it trains.

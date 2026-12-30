@@ -6,6 +6,15 @@ Fault configuration and true simulator state are not here; they live in
 """
 
 from autotrace_ai.schemas.base import EGO_ACTOR_ID, SCHEMA_VERSION, StrictModel, unit_of
+from autotrace_ai.schemas.clustering import (
+    ClusteringAssignment,
+    ClusteringConfig,
+    ClusteringFeatureSet,
+    ClusteringMethod,
+    ClusteringModelMetadata,
+    ClusteringResult,
+    ClusterProfile,
+)
 from autotrace_ai.schemas.dataset import (
     BaseScenario,
     CounterfactualExperiment,
@@ -63,6 +72,13 @@ __all__ = [
     "SCHEMA_VERSION",
     "AnyScenarioEvent",
     "BaseScenario",
+    "ClusterProfile",
+    "ClusteringAssignment",
+    "ClusteringConfig",
+    "ClusteringFeatureSet",
+    "ClusteringMethod",
+    "ClusteringModelMetadata",
+    "ClusteringResult",
     "Component",
     "ControllerAction",
     "ControllerConfig",

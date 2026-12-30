@@ -575,6 +575,72 @@ How a stored feature table was produced.
 | `content_hash` | string | - | - | required | SHA-256 of the table's values, as CSV text. |
 | `software_versions` | map of string to string | - | - | required | autotrace-ai and library versions that produced the table. |
 
+### ClusteringConfig
+
+Parameter candidates and settings for clustering.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `pca_components` | list of int | - | length ≥ 1 | `[2, 3, 5, 8]` | PCA dimensions considered during parameter selection. |
+| `kmeans_k` | list of int | - | length ≥ 1 | `[2, 3, 4, 5, 6]` | K-Means cluster counts considered during selection. |
+| `hdbscan_min_cluster_size` | list of int | - | length ≥ 1 | `[3, 5, 8, 10]` | HDBSCAN minimum cluster sizes considered during selection. |
+| `hdbscan_min_samples` | list of int or null | - | length ≥ 1 | `[null, 1, 2, 3]` | HDBSCAN minimum-sample candidates; None uses the default. |
+| `stability_repeats` | int | - | ≥ 2, ≤ 100 | `10` | Bootstrap or seed repeats for stability. |
+| `random_seed` | int | - | ≥ 0 | `0` | Seed for reproducible selection. |
+
+### ClusteringAssignment
+
+One failed run's clustering assignment.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `run_id` | string | - | length ≥ 1 | required | Opaque run identifier. |
+| `cluster_id` | int | - | - | required | Cluster identifier; -1 denotes HDBSCAN noise. |
+| `noise` | bool | - | - | required | Whether the run is unclassified noise. |
+| `pca_coordinates` | list of float | - | length ≥ 2 | required | Position in the PCA space the clustering ran in, largest variance first. |
+
+### ClusteringModelMetadata
+
+How one clustering model was fitted and selected.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `dataset` | string | - | length ≥ 1 | required | Dataset that was clustered. |
+| `feature_set` | ClusteringFeatureSet | - | - | required | Feature set used. |
+| `method` | ClusteringMethod | - | - | required | Clustering algorithm. |
+| `config` | ClusteringConfig | - | - | required | Selection settings. |
+| `selected_parameters` | map of string to int or float or string or null | - | - | required | Selected PCA and algorithm parameters. |
+| `preprocessing_fitted_run_ids` | list of string | - | - | required | Development run identifiers used to fit preprocessing. |
+| `fitted_run_ids` | list of string | - | - | required | Run identifiers used to fit the clustering model. |
+| `evaluation_run_ids` | list of string | - | - | required | Held-out run identifiers assigned during final evaluation. |
+| `explained_variance_ratio` | list of float | - | - | required | PCA explained variance ratios. |
+| `software_versions` | map of string to string | - | - | required | Python package versions used for clustering. |
+
+### ClusteringResult
+
+Stored clustering result and model metadata.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 2 | - | - | `2` | Schema version. |
+| `metadata` | ClusteringModelMetadata | - | - | required | Model metadata. |
+| `assignments` | list of ClusteringAssignment | - | - | required | Assignments of failed runs. |
+| `profiles` | list of ClusterProfile | - | - | required | Cluster profiles. |
+
+### ClusterProfile
+
+Summary of one cluster.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `cluster_id` | int | - | - | required | Cluster identifier; -1 denotes HDBSCAN noise. |
+| `run_count` | int | - | ≥ 0 | required | Runs assigned to the cluster. |
+| `noise` | bool | - | - | required | Whether this profile represents unclassified noise. |
+| `representative_run_id` | string | - | length ≥ 1 | required | Run nearest the cluster centre in PCA space. |
+| `feature_mean` | map of string to float | - | - | required | Mean of each original feature for runs assigned to the cluster. |
+
 ## Private ground-truth schemas
 
 Never readable by blind diagnosis. See the visibility table above.
@@ -920,6 +986,18 @@ Values: `latin_hypercube`, `random`
 Partitions of a dataset, assigned per base scenario.
 
 Values: `development`, `validation`, `evaluation`
+
+### ClusteringFeatureSet
+
+Feature set used for clustering.
+
+Values: `restricted`, `assisted`
+
+### ClusteringMethod
+
+Unsupervised clustering algorithm.
+
+Values: `kmeans`, `hdbscan`
 
 ### ExecutionStatus
 

@@ -27,14 +27,14 @@ campaigns. Phases 8 to 15 keep their numbers (ADR-027).
 | 5 | Scenarios and fault injection | Complete (2026-12-17) |
 | 6 | Telemetry recording and deterministic safety evaluation | Complete (2026-12-17) |
 | 7 | Telemetry storage and fault campaigns | Complete (2026-12-17) |
-| 8 | Blind ML diagnosis | In progress: part A complete (2026-12-21) |
+| 8 | Blind ML diagnosis | In progress: feature engineering and clustering benchmark complete |
 | 9 | Counterfactual validation | Not started |
 | 10 | Scenario minimization | Not started |
 | 11 | Regression test generation | Not started |
 | 12 | Agentic orchestration | Not started |
 | 13 | Dashboard | Not started |
 | 14 | Evaluation and release | Not started |
-| 15 | Optional: PyTorch research extension | Not started |
+| 15 | Optional: PyTorch research extension | Complete (2026-12-29): CPU telemetry autoencoder |
 | Later | Optional: CARLA backend | Not scheduled |
 
 ## Phase 1: Foundation (complete)
@@ -384,14 +384,27 @@ Measured on `large_v1`:
 Checks: 1,023 tests pass locally on Windows; ruff, format and strict mypy are clean.
 Golden scenario hashes and golden run digests are unchanged.
 
-### Part B: diagnosis models (not started)
+### Part B: diagnosis models (in progress)
 
-- Anomaly detection, clustering of failures and classification of candidate mechanisms
-  over the restricted features.
-- Offline evaluation against ground truth on held-out runs (FR-07 AC2, AC3).
+- **Unsupervised clustering benchmark (complete, 2026-12-22).**
+  - Development-only median imputation, missingness indicators and standard scaling.
+  - PCA, baseline K-Means and scikit-learn HDBSCAN with parameter selection on
+    development and validation failures only.
+  - Held-out evaluation on `large_v1`, with hidden fault labels used only by the
+    benchmark evaluator.
+  - ARI, NMI, silhouette, purity, noise rate and cluster stability.
+  - Separate nominal-failure and fault-related-failure scopes.
+  - Restricted and simulator-assisted feature-set comparison.
+  - PCA scatter plots, cluster profiles and representative telemetry plots.
+  - Stored assignments, model metadata and `benchmarks/clustering_results.md`.
+  - CLI `autotrace-ai cluster`.
+- Classification of candidate mechanisms over the restricted features is not started.
+- The ranked-hypothesis output and held-out diagnosis evaluation of FR-07 AC2 and
+  AC3 are not complete.
 
-Exit criteria: evaluation metrics are produced by a documented command; the boundary
-check still passes.
+Exit criteria for this clustering increment: evaluation metrics are produced by a
+documented command; hidden labels are excluded from fitting and selection; the
+boundary check still passes. Met by the clustering benchmark.
 
 ## Phase 9: Counterfactual validation
 
@@ -446,10 +459,24 @@ Requirements: NFR-05, NFR-08, NFR-10.
 
 Exit criteria: a reader can reproduce every published number from the README.
 
-## Phase 15: Optional PyTorch research extension
+## Phase 15: Optional PyTorch research extension (complete)
 
-- Sequence models over telemetry as an alternative diagnosis backend, compared against
-  the scikit-learn baseline under the same evaluation protocol.
+- Optional CPU PyTorch extra `cpu`, with `torch==2.16.0+cpu` on Windows/Linux.
+- Event-aligned 81-step, six-channel telemetry sequences for restricted and
+  simulator-assisted inputs.
+- Development-fitted normalization and valid-sample masks.
+- Lightweight 1D convolutional autoencoder with a 24-dimensional latent vector,
+  redesigned on 2026-12-30 (ADR-043): the first version averaged over time and could
+  only reconstruct constant signals.
+- Held-out reconstruction error against a flat-line baseline, over three training seeds.
+- Masked reconstruction loss, reproducible training, validation early stopping,
+  checkpoints, embeddings and CPU inference timing.
+- K-Means and HDBSCAN clustering over learned embeddings, benchmarked against the
+  engineered features with the same preprocessing, selection and hidden-label evaluator.
+- Actual `large_v1` comparison report at
+  [benchmarks/telemetry_autoencoder_results.md](../benchmarks/telemetry_autoencoder_results.md).
+- Main application remains runnable without PyTorch; the optional command is
+  `uv run --extra cpu autotrace-ai autoencoder`.
 
 ## Later: Optional CARLA backend
 

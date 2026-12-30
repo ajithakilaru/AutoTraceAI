@@ -238,6 +238,48 @@ Details in [datasets.md](datasets.md).
 - The event windows are anchored on the scripted event time of the scenario, which a
   vehicle on the road would not know. The catalog marks the event-aligned features as
   available on a proving ground only, for this reason.
+
+## Unsupervised failure clustering
+
+- The clustering benchmark is not a diagnosis or a causal attribution. Cluster
+  appearance is compared with hidden fault labels only after fitting and parameter
+  selection, and the result does not promote a cluster to a supported contributing
+  factor.
+- K-Means is fitted on development failures and predicts validation and held-out
+  evaluation failures. scikit-learn HDBSCAN is transductive: its held-out evaluation
+  rows are clustered together with development and validation rows. Its assignments
+  are therefore held-out clustering results, not predictive assignments to unseen rows.
+- HDBSCAN noise is an unclassified result. It is reported separately and is not treated
+  as an incorrect prediction.
+- The benchmark reports weak or overlapping clusters honestly. Low silhouette,
+  low stability and high noise are not converted to a mechanism label.
+- Scenario-family agreement is compared with fault-label agreement. A stronger
+  scenario score shows that scenario families are a source of separation; it does not
+  establish that the scenario caused the failure or that a fault was absent.
+- The benchmark currently uses the same simulator, fault generators and scenario
+  families as feature extraction. Its results are not evidence of generalisation to
+  another vehicle, sensor stack or real-world fault distribution.
+
+## Optional telemetry autoencoder
+
+- The optional autoencoder is a 1D convolutional representation learner, not a
+  diagnosed failure mechanism. Its latent clusters are descriptive and do not establish
+  causality.
+- The weights are fitted on development rows. Validation rows only decide when training
+  stops. Held-out evaluation rows are used for neither.
+- The report covers three training seeds. It does not cover other dataset seeds,
+  partitions, latent sizes or network layouts.
+- A run that ends early is padded with zeros after its last sample, so the latent vector
+  can also reflect how long the run lasted.
+- The default sequence is 81 event-aligned control steps at 0.1 s, with six channels.
+  Missing or padded samples are masked from reconstruction loss.
+- Restricted sequences use controller-accessible telemetry. Assisted sequences use
+  true kinematics plus the requested command, so they are simulation-only.
+- The autoencoder is unsupervised. It may preserve scenario-family structure rather
+  than fault mechanisms; the actual benchmark report compares it with engineered
+  features without claiming a universal improvement.
+- CPU inference timing and model size are measured on the development machine and are
+  not a performance guarantee on other hardware.
 - The univariate AUCs and correlations in [features.md](features.md) are descriptive
   statistics on the development partition, not results of a trained model.
 - The public failure signature states when a requirement was first violated. That time
@@ -279,6 +321,15 @@ Details in [datasets.md](datasets.md).
   (x86-64) in CI. Other CPU architectures, other dependency versions and scenarios
   outside the golden set are not checked; there, floating-point differences in maths
   libraries could cause small deviations.
+- Until version 0.1.1 the trigonometry of lane changes depended on the platform, so cut-in
+  traces could differ in the last digit between Windows and Linux (ADR-042). The datasets
+  `initial_v1` and `large_v1`, and every number reported from them, were generated with
+  version 0.1.0 on Windows and have not been regenerated. In the regenerated sample the
+  change is at most 2.3e-16 in any recorded value, and no verdict changed.
+- Collision checks still use HighwayEnv's own numpy trigonometry. They decide only whether
+  two vehicles touch; a platform difference would need a contact within rounding error.
+  The safety metrics use the C library for the footprint of a rotated vehicle, so a stored
+  clearance can differ in its last digit between platforms.
 - The golden check compares exact bits. A future dependency or platform that differs only
   in the last digit of a float fails it, by design; such a difference must be
   investigated and accepted explicitly, not absorbed by a tolerance.

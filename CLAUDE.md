@@ -12,6 +12,7 @@ Current phase and status: see `docs/roadmap.md`. Read it before starting work.
 
 ```bash
 uv sync                    # install locked dependencies
+uv sync --extra cpu        # also install optional PyTorch; without it the autoencoder tests skip
 uv run pytest              # tests
 uv run ruff check .        # lint
 uv run ruff format .       # format (use --check to verify only)
@@ -27,6 +28,8 @@ uv run python -m tests.golden_runs   # regenerate golden run digests (deliberate
 uv run autotrace-ai generate-dataset configs/datasets/initial_v1.json   # ~100-run dataset into data/store (resumable)
 uv run autotrace-ai dataset-summary --validate --deep   # counts, distributions, runtime, integrity
 uv run autotrace-ai extract-features --dataset large_v1 --assisted   # versioned feature tables (cached)
+uv run autotrace-ai cluster --dataset large_v1   # clustering benchmark (benchmarks/clustering_results.md)
+uv run --extra cpu autotrace-ai autoencoder --dataset large_v1   # needs the `cluster` results first
 uv run python -m autotrace_ai.ml.catalog   # regenerate docs/feature_catalog.md
 uv run python notebooks/run_notebooks.py   # re-execute the exploratory notebooks in place
 uv add <pkg>               # add a runtime dependency
@@ -56,7 +59,8 @@ never hard-code path separators.
   labels for the exploratory notebooks.
 - `src/autotrace_ai/ml/`: feature engineering (`docs/features.md`). Blind, except
   `ml/assisted.py`, which computes simulator-assisted features from true kinematics and
-  must never read labels or fault-layer signals. Changing a feature definition changes
+  must never read labels or fault-layer signals. `ml/autoencoder.py` is blind too: it gets
+  true-kinematics sequences only through a loader from `ml/assisted.py`. Changing a feature definition changes
   the specification hash; change `FEATURE_PIPELINE_VERSION` and regenerate
   `docs/feature_catalog.md` with it.
 - `notebooks/`: executed exploratory notebooks, built on `src/autotrace_ai/ml/`; keep
@@ -66,6 +70,8 @@ never hard-code path separators.
   metadata and trace plots. `src/autotrace_ai/safety/`: the deterministic safety oracle
   (geometry, metrics, requirements, verdict, failure signatures). Both read true
   kinematics; neither may import fault labels.
+- `src/autotrace_ai/benchmarks/`: offline scoring against hidden fault labels. Its results
+  derive from labels, so they are stored in the ground-truth half only.
 - `configs/`: project settings (YAML) and example scenarios, controller tunings,
   faults (including severity variants) and safety evaluation settings and requirement
   sets (`configs/safety/`) and dataset recipes (`configs/datasets/`), all JSON. Every
@@ -108,6 +114,10 @@ never hard-code path separators.
 
 - Every run must be reproducible from its scenario hash, which covers the seed, and its
   dependency versions. Record both with each run.
+- Never use `math` or numpy trigonometry in code that feeds a simulated state: use
+  `simulation/portable_math.py`, which gives the same bits on every platform (ADR-042).
+- A change that alters simulated behaviour, even in the last digit, needs a package
+  version bump, because equal run keys must mean equal runs (ADR-035).
 - Take randomness only from generators seeded from the run seed. Never use global or
   unseeded random state.
 
@@ -123,7 +133,7 @@ never hard-code path separators.
   `regression`, `agents` and `dashboard` must not import `autotrace_ai.ground_truth` or
   `autotrace_ai.faults`, and must use absolute imports. Only the execution layer
   (`ground_truth`, `faults`, `interfaces/execution.py`, `storage/private.py`,
-  `datasets`, `cli.py`) and `data_dictionary.py` may import fault labels. Blind code
+  `datasets`, `benchmarks`, `cli.py`) and `data_dictionary.py` may import fault labels. Blind code
   reads stored runs through `PublicStore` and never opens the `ground_truth/` half of
   a store. `tests/test_boundary.py` enforces both; do not weaken that test.
 - Synthetic faults are research constructs. A fault being active is not a failure:
