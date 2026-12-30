@@ -641,6 +641,61 @@ Summary of one cluster.
 | `representative_run_id` | string | - | length ≥ 1 | required | Run nearest the cluster centre in PCA space. |
 | `feature_mean` | map of string to float | - | - | required | Mean of each original feature for runs assigned to the cluster. |
 
+### RankedHypothesis
+
+One candidate mechanism of a failed run.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `rank` | int | - | ≥ 1 | required | Position in the ranking; 1 is the best candidate. |
+| `mechanism` | Mechanism | - | - | required | Candidate failure mechanism. |
+| `score` | float | - | ≥ 0, ≤ 1 | required | Score of the method; higher ranks first. Not a calibrated probability. |
+| `status` | "hypothesis" | - | - | `"hypothesis"` | Always a hypothesis: a diagnosis is correlational evidence only. |
+
+### Diagnosis
+
+Ranked candidate mechanisms of one failed run.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `run_id` | string | - | length ≥ 1 | required | Opaque run identifier. |
+| `method` | DiagnosisMethod | - | - | required | Method that ranked the hypotheses. |
+| `hypotheses` | list of RankedHypothesis | - | - | required | Every candidate mechanism once, best first. |
+
+### DiagnosisSet
+
+The stored diagnoses of a dataset's failed runs.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `dataset` | string | - | length ≥ 1 | required | Dataset whose failed runs were diagnosed. |
+| `method` | DiagnosisMethod | - | - | required | Method that ranked the hypotheses. |
+| `source_hash` | string | - | length ≥ 1 | required | Hash of the model or of the baseline settings used. |
+| `diagnoses` | list of Diagnosis | - | - | required | One diagnosis per failed run. |
+
+### DiagnosisModel
+
+A trained multinomial logistic regression as plain numbers.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `dataset` | string | - | length ≥ 1 | required | Dataset the model was trained on. |
+| `feature_spec_hash` | string | - | length ≥ 1 | required | Specification hash of the restricted feature set. |
+| `feature_names` | list of string | - | length ≥ 1 | required | Input features, in order. |
+| `imputation_values` | list of float | - | - | required | Replacement of a missing value, per feature. |
+| `indicator_features` | list of string | - | - | required | Features whose absence is an input of its own. |
+| `means` | list of float | - | - | required | Mean of each input, indicators last. |
+| `scales` | list of float | - | - | required | Scale of each input, indicators last. |
+| `mechanisms` | list of Mechanism | - | - | required | Mechanism of each weight row. |
+| `weights` | list of list of float | - | - | required | Weight of each standardised input, per mechanism. |
+| `intercepts` | list of float | - | - | required | Intercept per mechanism. |
+| `regularisation` | float | - | > 0 | required | Selected inverse penalty strength C. |
+| `training_run_ids_hash` | string | - | length ≥ 1 | required | Hash of the development run identifiers trained on. |
+| `training_run_count` | int | - | ≥ 1 | required | Number of runs trained on. |
+| `software_versions` | map of string to string | - | - | required | Package versions used for training. |
+
 ## Private ground-truth schemas
 
 Never readable by blind diagnosis. See the visibility table above.

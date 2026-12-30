@@ -61,6 +61,9 @@ from autotrace_ai.schemas import (
     ControllerStatus,
     CounterfactualExperiment,
     DatasetManifest,
+    Diagnosis,
+    DiagnosisModel,
+    DiagnosisSet,
     EgoState,
     ExecutionStatus,
     ExperimentMetadata,
@@ -72,6 +75,7 @@ from autotrace_ai.schemas import (
     LaneChangeEvent,
     PartitionContents,
     PartitionName,
+    RankedHypothesis,
     RequirementSet,
     SafetyEvaluationConfig,
     SafetyMetric,
@@ -132,6 +136,10 @@ PUBLIC_MODELS: Final[tuple[type[BaseModel], ...]] = (
     ClusteringModelMetadata,
     ClusteringResult,
     ClusterProfile,
+    RankedHypothesis,
+    Diagnosis,
+    DiagnosisSet,
+    DiagnosisModel,
 )
 
 PRIVATE_MODELS: Final[tuple[type[BaseModel], ...]] = (

@@ -983,3 +983,32 @@ Decision:
 Consequences: HDBSCAN is transductive, so its held-out assignments are not predictions.
 Results stored in the older format must be regenerated with `autotrace-ai cluster`; the
 `autoencoder` command says so before it trains.
+
+## ADR-045: Diagnosis model trained on development labels only
+
+Date: 2026-12-30. Status: Accepted. Changes the rule that ground truth is used only for
+scoring.
+
+Context: FR-07 asks for a ranked list of failure hypotheses. Clusters of failed runs agree
+only weakly with the injected faults, so they do not name a mechanism. A supervised model
+needs fault labels, which the project rules reserved for scoring.
+
+Decision:
+
+- `training` may read fault labels, but only of development runs. It reads them through
+  one function that refuses any other run before opening the ground-truth store. The
+  penalty is selected by cross-validation inside development, grouped by base scenario.
+- Training, diagnosing and scoring are three commands. `diagnosis` stays blind: it gets
+  the model as plain numbers from the public half and does not import `training`.
+- The model is a logistic regression. In cross-validation on development data a random
+  forest was no better, and the linear model can be stored and read without pickle.
+- Diagnoses name components (`brake_actuation`, `distance_sensing`,
+  `relative_speed_sensing`) or `no_component`, never faults, and the schema allows no
+  status but hypothesis.
+- A label-free baseline and a scenario-type-only reference are always reported next to
+  the model. The baseline's settings were fixed before any scoring.
+- Scores and anything else derived from held-out labels stay in the ground-truth half.
+
+Consequences: The model file in the public half carries information about development
+labels, by design. The evaluation partition of `large_v1` has been scored once; it cannot
+serve as untouched data for a model that is changed because of the result.

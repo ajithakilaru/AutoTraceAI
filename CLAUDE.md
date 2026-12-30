@@ -30,6 +30,9 @@ uv run autotrace-ai dataset-summary --validate --deep   # counts, distributions,
 uv run autotrace-ai extract-features --dataset large_v1 --assisted   # versioned feature tables (cached)
 uv run autotrace-ai cluster --dataset large_v1   # clustering benchmark (benchmarks/clustering_results.md)
 uv run --extra cpu autotrace-ai autoencoder --dataset large_v1   # needs the `cluster` results first
+uv run autotrace-ai train-diagnosis --dataset large_v1   # reads development labels only
+uv run autotrace-ai diagnose --dataset large_v1   # blind; add --run <id> to print one run
+uv run autotrace-ai score-diagnosis --dataset large_v1   # benchmarks/diagnosis_results.md
 uv run python -m autotrace_ai.ml.catalog   # regenerate docs/feature_catalog.md
 uv run python notebooks/run_notebooks.py   # re-execute the exploratory notebooks in place
 uv add <pkg>               # add a runtime dependency
@@ -70,6 +73,9 @@ never hard-code path separators.
   metadata and trace plots. `src/autotrace_ai/safety/`: the deterministic safety oracle
   (geometry, metrics, requirements, verdict, failure signatures). Both read true
   kinematics; neither may import fault labels.
+- `src/autotrace_ai/diagnosis/`: blind ranking of failure hypotheses, by a stored model
+  and by a label-free baseline. `src/autotrace_ai/training/`: trains that model on the
+  labels of development failures.
 - `src/autotrace_ai/benchmarks/`: offline scoring against hidden fault labels. Its results
   derive from labels, so they are stored in the ground-truth half only.
 - `configs/`: project settings (YAML) and example scenarios, controller tunings,
@@ -125,7 +131,12 @@ never hard-code path separators.
 
 - Separate simulation ground truth from diagnostic and ML inputs, in code and in storage.
 - Never expose injected fault labels or hidden fault configurations to blind diagnosis
-  algorithms. Ground truth is used only to score a diagnosis after it has been made.
+  algorithms. Ground truth is used only to score a diagnosis after it has been made, with
+  one exception: `training/` may read the fault labels of **development** runs to train the
+  supervised diagnosis model (ADR-045). It must read them through
+  `development_mechanisms`, which refuses any other partition. Validation and evaluation
+  labels never influence a model, a setting or a feature; they only score stored
+  diagnoses. Do not tune anything after looking at those scores.
 - Code in `schemas`, `scenarios`, `interfaces/blind.py`, `simulation/controllers.py`,
   `control`, the public store (`storage/public.py`, `catalog.py`, `columns.py`,
   `layout.py`, `parquet.py`), `ml` (except `ml/assisted.py`), `diagnosis`,
@@ -133,7 +144,7 @@ never hard-code path separators.
   `regression`, `agents` and `dashboard` must not import `autotrace_ai.ground_truth` or
   `autotrace_ai.faults`, and must use absolute imports. Only the execution layer
   (`ground_truth`, `faults`, `interfaces/execution.py`, `storage/private.py`,
-  `datasets`, `benchmarks`, `cli.py`) and `data_dictionary.py` may import fault labels. Blind code
+  `datasets`, `training`, `benchmarks`, `cli.py`) and `data_dictionary.py` may import fault labels. Blind code
   reads stored runs through `PublicStore` and never opens the `ground_truth/` half of
   a store. `tests/test_boundary.py` enforces both; do not weaken that test.
 - Synthetic faults are research constructs. A fault being active is not a failure:
