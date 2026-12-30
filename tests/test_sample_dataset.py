@@ -8,8 +8,11 @@ the run keys (for example a version bump), with::
 after deleting the directory.
 """
 
+import math
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import pytest
 
 from autotrace_ai.datasets.plan import software_versions
@@ -49,11 +52,49 @@ def test_the_sample_has_its_manifests() -> None:
     assert (SAMPLE / "ground_truth" / "manifests" / "sample_v1.json").is_file()
 
 
+def _leaves(value: Any, prefix: str = "") -> dict[str, Any]:
+    """Flatten a dumped model into ``path -> scalar``."""
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            out.update(_leaves(item, f"{prefix}.{key}" if prefix else str(key)))
+        return out
+    if isinstance(value, list):
+        out = {}
+        for index, item in enumerate(value):
+            out.update(_leaves(item, f"{prefix}[{index}]"))
+        return out
+    return {prefix: value}
+
+
+def _field_differences(a: Any, b: Any, limit: int = 4) -> str:
+    """Name the fields of two states that differ, with both values and the gap in ULPs."""
+    left, right = _leaves(a.model_dump(mode="json")), _leaves(b.model_dump(mode="json"))
+    parts = []
+    for key in sorted(left.keys() | right.keys()):
+        x, y = left.get(key), right.get(key)
+        if x == y:
+            continue
+        if isinstance(x, float) and isinstance(y, float):
+            ulps = abs(x - y) / max(math.ulp(x), math.ulp(y))
+            parts.append(f"{key}: {x!r} vs {y!r} ({ulps:.0f} ulp)")
+        else:
+            parts.append(f"{key}: {x!r} vs {y!r}")
+    shown = "; ".join(parts[:limit])
+    return shown + (f"; and {len(parts) - limit} more" if len(parts) > limit else "")
+
+
 def _first_differing_step(now: GroundTruthTrace, then: GroundTruthTrace) -> str:
     for index, (a, b) in enumerate(zip(now.samples, then.samples, strict=False)):
         if model_hash(a) != model_hash(b):
-            return f"step {index} (t = {a.time_s:g} s)"
+            return f"step {index} (t = {a.time_s:g} s): {_field_differences(a, b)}"
     return f"lengths {len(now.samples)} and {len(then.samples)}"
+
+
+def _simd() -> str:
+    """The SIMD extensions numpy dispatches to on this machine."""
+    found: Any = np._core._multiarray_umath.__cpu_features__  # type: ignore[attr-defined]
+    return ", ".join(sorted(name for name, present in found.items() if present))
 
 
 def _differences(regenerated: GroundTruthStore, committed: GroundTruthStore) -> list[str]:
@@ -93,4 +134,5 @@ def test_regenerating_the_sample_reproduces_it(tmp_path: Path) -> None:
             pytest.fail(
                 f"regenerated sample differs from datasets/sample:\n  {detail}"
                 f"\n  running with  : {software_versions()}"
+                f"\n  numpy SIMD    : {_simd()}"
             )

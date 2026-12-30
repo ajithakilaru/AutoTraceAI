@@ -12,6 +12,7 @@ Current phase and status: see `docs/roadmap.md`. Read it before starting work.
 
 ```bash
 uv sync                    # install locked dependencies
+uv sync --extra cpu        # also install optional PyTorch; without it the autoencoder tests skip
 uv run pytest              # tests
 uv run ruff check .        # lint
 uv run ruff format .       # format (use --check to verify only)
@@ -56,7 +57,8 @@ never hard-code path separators.
   labels for the exploratory notebooks.
 - `src/autotrace_ai/ml/`: feature engineering (`docs/features.md`). Blind, except
   `ml/assisted.py`, which computes simulator-assisted features from true kinematics and
-  must never read labels or fault-layer signals. Changing a feature definition changes
+  must never read labels or fault-layer signals. `ml/autoencoder.py` is blind too: it gets
+  true-kinematics sequences only through a loader from `ml/assisted.py`. Changing a feature definition changes
   the specification hash; change `FEATURE_PIPELINE_VERSION` and regenerate
   `docs/feature_catalog.md` with it.
 - `notebooks/`: executed exploratory notebooks, built on `src/autotrace_ai/ml/`; keep
@@ -66,6 +68,8 @@ never hard-code path separators.
   metadata and trace plots. `src/autotrace_ai/safety/`: the deterministic safety oracle
   (geometry, metrics, requirements, verdict, failure signatures). Both read true
   kinematics; neither may import fault labels.
+- `src/autotrace_ai/benchmarks/`: offline scoring against hidden fault labels. Its results
+  derive from labels, so they are stored in the ground-truth half only.
 - `configs/`: project settings (YAML) and example scenarios, controller tunings,
   faults (including severity variants) and safety evaluation settings and requirement
   sets (`configs/safety/`) and dataset recipes (`configs/datasets/`), all JSON. Every
@@ -123,7 +127,7 @@ never hard-code path separators.
   `regression`, `agents` and `dashboard` must not import `autotrace_ai.ground_truth` or
   `autotrace_ai.faults`, and must use absolute imports. Only the execution layer
   (`ground_truth`, `faults`, `interfaces/execution.py`, `storage/private.py`,
-  `datasets`, `cli.py`) and `data_dictionary.py` may import fault labels. Blind code
+  `datasets`, `benchmarks`, `cli.py`) and `data_dictionary.py` may import fault labels. Blind code
   reads stored runs through `PublicStore` and never opens the `ground_truth/` half of
   a store. `tests/test_boundary.py` enforces both; do not weaken that test.
 - Synthetic faults are research constructs. A fault being active is not a failure:

@@ -19,6 +19,8 @@ Commands:
   runtime and storage of a stored dataset, and optionally validate it.
 * ``extract-features``: compute, or re-use, the versioned feature tables of a stored
   dataset: restricted (public data only) and optionally simulator-assisted features.
+* ``cluster``: cluster failed runs with K-Means or HDBSCAN, evaluate against hidden
+  fault labels only in the benchmark evaluator, and write plots and a Markdown report.
 
 ``compare``, ``evaluate``, ``generate-dataset`` and ``dataset-summary`` are operator
 tools of the execution layer: they read fault configurations and print true values or
@@ -43,6 +45,14 @@ import pandas as pd
 from numpy.typing import NDArray
 from pydantic import ValidationError
 
+from autotrace_ai.benchmarks.clustering import (
+    benchmark_clustering,
+    render_report,
+    write_benchmark,
+    write_cluster_profiles,
+    write_pca_scatter,
+    write_representative_telemetry,
+)
 from autotrace_ai.control.controller import AccAebController
 from autotrace_ai.datasets.runner import (
     DEFAULT_MAX_PLANNED_RUNS,
@@ -65,12 +75,17 @@ from autotrace_ai.ground_truth.reference import WorldState
 from autotrace_ai.hashing import model_hash
 from autotrace_ai.interfaces.blind import DrivingController
 from autotrace_ai.ml.assisted import assisted_feature_table
+from autotrace_ai.ml.clustering import (
+    cluster_dataset,
+    write_clustering_result,
+)
 from autotrace_ai.ml.features import FeatureSet
 from autotrace_ai.ml.pipeline import FeatureTableManifest, restricted_feature_table, table_path
 from autotrace_ai.safety.evaluator import evaluate_run
 from autotrace_ai.safety.report import format_requirement, metric_lines
 from autotrace_ai.safety.signature import failure_signature
 from autotrace_ai.scenarios.feasibility import ScenarioFeasibilityError
+from autotrace_ai.schemas.clustering import ClusteringFeatureSet, ClusteringMethod
 from autotrace_ai.schemas.failure import FailureSignature
 from autotrace_ai.schemas.intervention import Component, Intervention
 from autotrace_ai.schemas.io import load_json, load_scenario
@@ -299,6 +314,106 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     features_parser.add_argument(
         "--recompute", action="store_true", help="extract again even if a table is current"
+    )
+    cluster_parser = commands.add_parser(
+        "cluster",
+        help="cluster failed runs and evaluate the unsupervised assignments",
+        description="Run K-Means and/or HDBSCAN over failed runs using restricted "
+        "controller-accessible features and/or simulator-assisted features. Hidden "
+        "fault labels are used only by the benchmark evaluator, never for fitting or "
+        "parameter selection.",
+    )
+    cluster_parser.add_argument(
+        "--store",
+        type=Path,
+        default=DEFAULT_STORE,
+        help=f"experiment store directory (default: {DEFAULT_STORE.as_posix()})",
+    )
+    cluster_parser.add_argument(
+        "--dataset", help="dataset name; may be left out when the store holds one dataset"
+    )
+    cluster_parser.add_argument(
+        "--feature-set",
+        choices=("restricted", "assisted", "both"),
+        default="both",
+        help="feature set to cluster (default: both)",
+    )
+    cluster_parser.add_argument(
+        "--method",
+        choices=("kmeans", "hdbscan", "both"),
+        default="both",
+        help="clustering method (default: both)",
+    )
+    cluster_parser.add_argument(
+        "--report",
+        type=Path,
+        default=Path("benchmarks/clustering_results.md"),
+        help="Markdown benchmark report path",
+    )
+    cluster_parser.add_argument(
+        "--plots",
+        type=Path,
+        default=Path("benchmarks/figures"),
+        help="directory for PCA, profile and representative telemetry plots",
+    )
+    autoencoder_parser = commands.add_parser(
+        "autoencoder",
+        help="train an optional PyTorch telemetry autoencoder and cluster embeddings",
+        description="Train a CPU 1D convolutional autoencoder over event-aligned "
+        "telemetry, extract latent embeddings, cluster failed runs, and compare "
+        "the actual metrics with engineered-feature clustering. Requires the optional "
+        "cpu extra: uv run --extra cpu autotrace-ai autoencoder ...",
+    )
+    autoencoder_parser.add_argument(
+        "--store",
+        type=Path,
+        default=DEFAULT_STORE,
+        help=f"experiment store directory (default: {DEFAULT_STORE.as_posix()})",
+    )
+    autoencoder_parser.add_argument(
+        "--dataset", help="dataset name; may be left out when the store holds one dataset"
+    )
+    autoencoder_parser.add_argument(
+        "--input",
+        choices=("restricted", "assisted", "both"),
+        default="both",
+        help="telemetry input configuration (default: both)",
+    )
+    autoencoder_parser.add_argument(
+        "--method",
+        choices=("kmeans", "hdbscan", "both"),
+        default="both",
+        help="embedding clustering method (default: both)",
+    )
+    autoencoder_parser.add_argument(
+        "--epochs", type=int, default=50, help="maximum training epochs (default: 50)"
+    )
+    autoencoder_parser.add_argument(
+        "--latent-dim", type=int, default=24, help="latent dimensions (default: 24)"
+    )
+    autoencoder_parser.add_argument(
+        "--batch-size", type=int, default=64, help="training batch size (default: 64)"
+    )
+    autoencoder_parser.add_argument(
+        "--seed", type=int, default=0, help="reproducible training seed (default: 0)"
+    )
+    autoencoder_parser.add_argument(
+        "--checkpoint-dir",
+        type=Path,
+        default=Path("benchmarks/checkpoints"),
+        help="checkpoint and embedding output directory",
+    )
+    autoencoder_parser.add_argument(
+        "--report",
+        type=Path,
+        default=Path("benchmarks/telemetry_autoencoder_results.md"),
+        help="Markdown comparison report path",
+    )
+    autoencoder_parser.add_argument(
+        "--plots",
+        type=Path,
+        default=Path("benchmarks/autoencoder_figures"),
+        help="training, reconstruction and latent-embedding plot directory",
     )
     return parser
 
@@ -878,6 +993,203 @@ def _extract_features(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cluster(args: argparse.Namespace) -> int:
+    if not args.store.is_dir():
+        print(f"error: no experiment store at {args.store}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    with PublicStore(args.store, read_only=True) as public:
+        names = public.dataset_names()
+    name = args.dataset
+    if name is None:
+        if len(names) != 1:
+            print(
+                f"error: the store holds {len(names)} datasets ({', '.join(names)}); "
+                "choose one with --dataset",
+                file=sys.stderr,
+            )
+            return EXIT_INVALID_INPUT
+        name = names[0]
+    if name not in names:
+        print(f"error: no dataset {name!r} in {args.store}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    feature_sets = (
+        (ClusteringFeatureSet.RESTRICTED, ClusteringFeatureSet.ASSISTED)
+        if args.feature_set == "both"
+        else (ClusteringFeatureSet(args.feature_set),)
+    )
+    methods = (
+        (ClusteringMethod.KMEANS, ClusteringMethod.HDBSCAN)
+        if args.method == "both"
+        else (ClusteringMethod(args.method),)
+    )
+    benchmarks = []
+    for feature_set in feature_sets:
+        if (
+            feature_set is ClusteringFeatureSet.ASSISTED
+            and not (args.store / "ground_truth").is_dir()
+        ):
+            print(
+                "error: the store has no ground-truth half for assisted features",
+                file=sys.stderr,
+            )
+            return EXIT_INVALID_INPUT
+        for method in methods:
+            print(f"clustering       : {feature_set.value} / {method.value}")
+            if feature_set is ClusteringFeatureSet.RESTRICTED:
+                table, _ = restricted_feature_table(args.store, name)
+            else:
+                table, _ = assisted_feature_table(args.store, name)
+            result = cluster_dataset(args.store, name, feature_set, method, table)
+            write_clustering_result(args.store, name, feature_set, method, result)
+            benchmark = benchmark_clustering(args.store, name, result)
+            write_benchmark(args.store, name, feature_set, method, benchmark)
+            benchmarks.append(benchmark)
+            prefix = args.plots / f"{feature_set.value}-{method.value}"
+            write_pca_scatter(result, prefix.with_suffix(".pca.png"))
+            write_cluster_profiles(result, prefix.with_suffix(".profiles.png"))
+            write_representative_telemetry(args.store, result, args.plots)
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    args.report.write_text(render_report(tuple(benchmarks)), encoding="utf-8")
+    print(f"report           : {args.report}")
+    return EXIT_OK
+
+
+def _autoencoder(args: argparse.Namespace) -> int:
+    try:
+        from autotrace_ai.benchmarks.clustering import (
+            benchmark_embedding_clustering,
+            benchmark_path,
+            load_benchmark_json,
+            render_autoencoder_report,
+            write_embedding_benchmark,
+        )
+        from autotrace_ai.ml.assisted import assisted_sequence_loader
+        from autotrace_ai.ml.autoencoder import (
+            SequenceConfig,
+            SequenceInputKind,
+            cluster_embeddings,
+            extract_embeddings,
+            prepare_sequences,
+            train_autoencoder,
+            write_embedding_result,
+            write_embedding_scatter,
+            write_reconstruction_plot,
+            write_training_loss,
+        )
+        from autotrace_ai.ml.events import window_grid
+    except ModuleNotFoundError:
+        print(
+            "error: PyTorch is not installed; run with: "
+            "uv run --extra cpu autotrace-ai autoencoder ...",
+            file=sys.stderr,
+        )
+        return EXIT_INVALID_INPUT
+    if not args.store.is_dir():
+        print(f"error: no experiment store at {args.store}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    with PublicStore(args.store, read_only=True) as public:
+        names = public.dataset_names()
+    name = args.dataset
+    if name is None:
+        if len(names) != 1:
+            print(
+                f"error: the store holds {len(names)} datasets ({', '.join(names)}); "
+                "choose one with --dataset",
+                file=sys.stderr,
+            )
+            return EXIT_INVALID_INPUT
+        name = names[0]
+    if name not in names:
+        print(f"error: no dataset {name!r} in {args.store}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    input_kinds = (
+        (SequenceInputKind.RESTRICTED, SequenceInputKind.ASSISTED)
+        if args.input == "both"
+        else (SequenceInputKind(args.input),)
+    )
+    methods = (
+        (ClusteringMethod.KMEANS, ClusteringMethod.HDBSCAN)
+        if args.method == "both"
+        else (ClusteringMethod(args.method),)
+    )
+    autoencoder_benchmarks = []
+    runtime_metadata: dict[str, dict[str, float | int]] = {}
+    args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    for input_kind in input_kinds:
+        if input_kind is SequenceInputKind.ASSISTED and not (args.store / "ground_truth").is_dir():
+            print(
+                "error: the store has no ground-truth half for assisted telemetry",
+                file=sys.stderr,
+            )
+            return EXIT_INVALID_INPUT
+        config = SequenceConfig(
+            input_kind=input_kind,
+            latent_dim=args.latent_dim,
+            batch_size=args.batch_size,
+            max_epochs=args.epochs,
+            seed=args.seed,
+        )
+        print(f"autoencoder      : {input_kind.value}")
+        loader = None
+        if input_kind is SequenceInputKind.ASSISTED:
+            grid = window_grid(config.period_s, config.before_s, config.after_s)
+            loader = assisted_sequence_loader(args.store, config.channels, grid)
+        data = prepare_sequences(args.store, name, input_kind, config, assisted_loader=loader)
+        checkpoint = args.checkpoint_dir / f"{input_kind.value}.pt"
+        model, history, metadata = train_autoencoder(data, checkpoint, dataset=name)
+        runtime_metadata[input_kind.value] = {
+            "runtime_s": metadata.runtime_s,
+            "model_size_bytes": metadata.model_size_bytes,
+            "inference_ms_per_run": metadata.inference_ms_per_run,
+        }
+        embeddings = extract_embeddings(data, model)
+        embedding_path = args.checkpoint_dir / f"{input_kind.value}.embeddings.parquet"
+        embeddings.to_parquet(embedding_path, engine="pyarrow", index=True)
+        write_training_loss(history, args.plots / f"{input_kind.value}.loss.png")
+        write_reconstruction_plot(
+            data,
+            model,
+            metadata.evaluation_run_ids[0],
+            args.plots / f"{input_kind.value}.reconstruction.png",
+        )
+        for method in methods:
+            result = cluster_embeddings(
+                args.store,
+                name,
+                input_kind,
+                method,
+                embeddings,
+            )
+            write_embedding_result(args.store, name, input_kind, method, result)
+            benchmark = benchmark_embedding_clustering(args.store, name, result)
+            write_embedding_benchmark(args.store, name, input_kind.value, method, benchmark)
+            autoencoder_benchmarks.append(benchmark)
+            write_embedding_scatter(
+                result,
+                args.plots / f"{input_kind.value}-{method.value}.latent.png",
+            )
+    engineered = []
+    paths = [
+        benchmark_path(args.store, name, feature_set, method)
+        for feature_set in ClusteringFeatureSet
+        for method in ClusteringMethod
+    ]
+    for path in paths:
+        if path.is_file():
+            engineered.append(load_benchmark_json(path))
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    args.report.write_text(
+        render_autoencoder_report(
+            tuple(autoencoder_benchmarks),
+            tuple(engineered),
+            runtime_metadata,
+        ),
+        encoding="utf-8",
+    )
+    print(f"report           : {args.report}")
+    return EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line and return the exit code."""
     args = _build_parser().parse_args(argv)
@@ -893,6 +1205,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _dataset_summary(args)
     if args.command == "extract-features":
         return _extract_features(args)
+    if args.command == "cluster":
+        return _cluster(args)
+    if args.command == "autoencoder":
+        return _autoencoder(args)
     return EXIT_INVALID_INPUT  # pragma: no cover - argparse rejects unknown commands
 
 

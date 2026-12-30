@@ -24,6 +24,11 @@ dependencies = [
 [project.scripts]
 autotrace-ai = "autotrace_ai.cli:main"
 
+[project.optional-dependencies]
+cpu = [
+    "torch>=2.16.0",
+]
+
 [build-system]
 requires = ["uv_build>=0.12.18,<0.13.0"]
 build-backend = "uv_build"
@@ -39,6 +44,12 @@ dev = [
     "ruff>=0.17.7",
     "types-pyyaml>=6.0.12.20261206",
 ]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+# Only packages named in [tool.uv.sources] may come from this index.
+explicit = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -100,3 +111,17 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["sklearn", "sklearn.*"]
 ignore_missing_imports = true
+
+# PyTorch is the optional `cpu` extra. The type check must also pass without it, where
+# its classes are Any and its ignore comments are unused. See ADR-041.
+[[tool.mypy.overrides]]
+module = ["torch", "torch.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["autotrace_ai.ml.autoencoder"]
+disallow_subclassing_any = false
+warn_unused_ignores = false
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }

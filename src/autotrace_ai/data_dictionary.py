@@ -46,6 +46,13 @@ from autotrace_ai.ml.features import Availability, FeatureConfig, FeatureSet
 from autotrace_ai.ml.pipeline import FeatureTableManifest
 from autotrace_ai.schemas import (
     BaseScenario,
+    ClusteringAssignment,
+    ClusteringConfig,
+    ClusteringFeatureSet,
+    ClusteringMethod,
+    ClusteringModelMetadata,
+    ClusteringResult,
+    ClusterProfile,
     Component,
     ControllerAction,
     ControllerConfig,
@@ -120,6 +127,11 @@ PUBLIC_MODELS: Final[tuple[type[BaseModel], ...]] = (
     CounterfactualExperiment,
     FeatureConfig,
     FeatureTableManifest,
+    ClusteringConfig,
+    ClusteringAssignment,
+    ClusteringModelMetadata,
+    ClusteringResult,
+    ClusterProfile,
 )
 
 PRIVATE_MODELS: Final[tuple[type[BaseModel], ...]] = (
@@ -157,6 +169,8 @@ ENUMS: Final[tuple[type[Enum], ...]] = (
     Component,
     SamplingMethod,
     PartitionName,
+    ClusteringFeatureSet,
+    ClusteringMethod,
     ExecutionStatus,
     FindingStatus,
     RunRole,

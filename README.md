@@ -7,7 +7,7 @@ patterns with machine learning, tests candidate failure mechanisms by counterfac
 re-simulation, shrinks failing scenarios to minimal reproducers and turns them into
 regression tests.
 
-> **Status: Phase 6 of 15 complete.** The repository contains:
+> **Status: Phase 8 clustering benchmark in progress.** The repository contains:
 >
 > - the project foundation, the validated data schemas and the component interfaces;
 > - a HighwayEnv simulation backend and a simulation-only ACC/AEB controller;
@@ -15,8 +15,11 @@ regression tests.
 > - telemetry recording and a deterministic safety oracle that judges each run PASS,
 >   FAIL or INVALID.
 >
-> Telemetry storage, ML, the agent workflow and the dashboard are not implemented yet,
-> and there are no benchmark results. See the [roadmap](docs/roadmap.md).
+> Telemetry storage and feature engineering are implemented. An unsupervised
+> clustering benchmark now compares K-Means and HDBSCAN over restricted and
+> simulator-assisted features. Ranked diagnosis, counterfactual validation, the
+> agent workflow and the dashboard are not implemented yet. See the
+> [roadmap](docs/roadmap.md).
 
 > **Simulation only.** The controllers in this project exist to produce interesting
 > failures in a simulator. They are not production driving software and must not be
@@ -97,6 +100,12 @@ ground-truth store and is used only to score the diagnosis afterwards.
   are fitted on development data only. Three executed notebooks in
   [notebooks](notebooks) report the findings. See [docs/features.md](docs/features.md)
   and the [feature catalog](docs/feature_catalog.md). Diagnosis models come next.
+- **Unsupervised failure clustering benchmark** over held-out failed runs. K-Means
+  and scikit-learn HDBSCAN are selected from development and validation failures,
+  then evaluated with hidden fault labels only by the benchmark evaluator. The
+  report compares restricted and simulator-assisted features and includes PCA
+  scatter plots, cluster profiles and representative telemetry. See
+  [benchmarks/clustering_results.md](benchmarks/clustering_results.md).
 
 ```bash
 uv run autotrace-ai simulate configs/scenarios/emergency_braking.json --plot data/plots/emergency_braking.png
@@ -107,6 +116,8 @@ uv run python examples/safety_metrics_report.py
 uv run autotrace-ai generate-dataset configs/datasets/initial_v1.json
 uv run autotrace-ai dataset-summary --validate --deep
 uv run autotrace-ai extract-features --dataset initial_v1 --assisted
+uv run autotrace-ai cluster --store data/store --dataset large_v1 --feature-set both --method both
+uv run --extra cpu autotrace-ai autoencoder --dataset large_v1 --input both --method both --epochs 30
 ```
 
 ![Emergency braking with v1_clean: speed, gap, acceleration and controller state](docs/images/controllers/emergency_braking.png)
@@ -131,6 +142,7 @@ Requires [uv](https://docs.astral.sh/uv/). uv installs Python 3.11 itself if nee
 
 ```bash
 uv sync                 # create .venv and install locked dependencies
+uv sync --extra cpu     # the same plus PyTorch; without it the autoencoder tests are skipped
 uv run pytest           # tests
 uv run ruff check .     # lint
 uv run ruff format .    # format
@@ -172,8 +184,8 @@ tests/              pytest suite
 
 Python 3.11, uv, Pydantic, HighwayEnv, Gymnasium, NumPy, Pillow, matplotlib, DuckDB,
 Apache Arrow and Parquet, pandas, scikit-learn, Jupyter notebooks, Pytest, Ruff and
-mypy today. Planned, phase by phase: LangGraph, Streamlit and Plotly, with PyTorch as
-an optional research extension.
+mypy today. Optional CPU PyTorch is available through the `cpu` extra for telemetry
+autoencoder research. Planned, phase by phase: LangGraph, Streamlit and Plotly.
 
 ## License
 

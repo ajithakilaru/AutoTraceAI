@@ -20,8 +20,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
+      # The optional PyTorch extra is installed so that the autoencoder tests run
+      # instead of being skipped.
       - name: Install dependencies
-        run: uv sync --locked
+        run: uv sync --locked --extra cpu
       - name: Lint
         run: uv run ruff check .
       - name: Format check

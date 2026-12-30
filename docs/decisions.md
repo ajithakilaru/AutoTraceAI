@@ -882,3 +882,28 @@ Phase numbers do not change.
 
 Consequences: FR-07 is partly met. AC1 (feature extraction reads public data only) is
 met. AC2 (ranked hypotheses) and AC3 (held-out evaluation) wait for Part B.
+
+## ADR-041: Optional PyTorch in checks, and a blind autoencoder module
+
+Date: 2026-12-30. Status: Accepted.
+
+Context: PyTorch is an optional extra (ADR-002), but the autoencoder tests imported it
+unconditionally and CI did not install it. Its package index was also open to every
+dependency, which moved unrelated packages to that index and downgraded some. The
+autoencoder module opened the ground-truth store, and clustering scores computed from
+fault labels were written to the public half.
+
+Decision:
+
+- CI installs the `cpu` extra. Without it, the autoencoder tests are skipped and the
+  type check still passes, through mypy overrides limited to `torch` and
+  `ml.autoencoder`.
+- The PyTorch index is `explicit`: only `torch` comes from it.
+- `ml.autoencoder` is a blind module. `ml.assisted` supplies true-kinematics sequences
+  through a loader that the caller passes in, and names the columns it reads.
+- Benchmark results that use fault labels are stored in the ground-truth half, for
+  restricted features too.
+
+Consequences: Every `ml` module except `ml.assisted` is checked as blind, and a test
+fails when a new one is not listed. Without PyTorch, `warn_unused_ignores` cannot hold
+for the autoencoder module, so unused ignore comments there go unreported.

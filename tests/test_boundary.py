@@ -9,7 +9,10 @@ import pytest
 from pydantic import BaseModel
 
 from autotrace_ai import data_dictionary
+from autotrace_ai.benchmarks.clustering import benchmark_path, embedding_benchmark_path
 from autotrace_ai.schemas import unit_of
+from autotrace_ai.schemas.clustering import ClusteringFeatureSet, ClusteringMethod
+from autotrace_ai.storage.layout import StoreLayout
 from tests.conftest import REPO_ROOT
 
 PACKAGE_DIR = REPO_ROOT / "src" / "autotrace_ai"
@@ -21,6 +24,8 @@ BLIND_ML_MODULES = [
     "ml/features.py",
     "ml/pipeline.py",
     "ml/preprocessing.py",
+    "ml/clustering.py",
+    "ml/autoencoder.py",
     "ml/catalog.py",
 ]
 """Every ml module except assisted.py, which reads true kinematics."""
@@ -60,6 +65,7 @@ FAULT_READERS = [
     "storage/private.py",  # the ground-truth half of the experiment store
     "datasets",  # dataset generation: plans faults, stores labels, reports distributions
     "data_dictionary.py",  # documents the private schemas
+    "benchmarks",  # hidden-label benchmark evaluation
 ]
 
 ALL_MODELS = data_dictionary.PUBLIC_MODELS + data_dictionary.PRIVATE_MODELS
@@ -68,6 +74,15 @@ ALL_MODELS = data_dictionary.PUBLIC_MODELS + data_dictionary.PRIVATE_MODELS
 UNIT_GIVEN_BY_UNIT_FIELD = {"threshold", "value"}
 # Mappings whose keys carry the unit suffix; the model validates every key.
 UNIT_GIVEN_BY_KEY = {"parameters"}
+# Clustering outputs that are not physical quantities, or whose keys are feature names
+# that carry the unit. Listed per model so that no other field is exempt by accident.
+NOT_A_QUANTITY = {
+    ("ClusteringAssignment", "pca_x"),
+    ("ClusteringAssignment", "pca_y"),
+    ("ClusteringModelMetadata", "selected_parameters"),
+    ("ClusteringModelMetadata", "explained_variance_ratio"),
+    ("ClusterProfile", "feature_mean"),
+}
 
 
 def _python_files(relative: str) -> list[Path]:
@@ -100,7 +115,8 @@ def test_importing_public_code_does_not_load_ground_truth() -> None:
     code = (
         "import sys, autotrace_ai.schemas, autotrace_ai.scenarios, autotrace_ai.control, "
         "autotrace_ai.interfaces.blind, autotrace_ai.storage.public, autotrace_ai.ml, "
-        "autotrace_ai.ml.pipeline, autotrace_ai.ml.preprocessing, autotrace_ai.ml.catalog; "
+        "autotrace_ai.ml.pipeline, autotrace_ai.ml.preprocessing, autotrace_ai.ml.catalog, "
+        "autotrace_ai.ml.clustering; "
         "sys.exit(any(m.startswith(('autotrace_ai.ground_truth', 'autotrace_ai.faults')) "
         "for m in sys.modules))"
     )
@@ -138,6 +154,8 @@ def _holds_float(model: type[BaseModel], name: str) -> bool:
 def test_every_physical_quantity_names_its_unit(model: type[BaseModel]) -> None:
     for name in model.model_fields:
         exempt = UNIT_GIVEN_BY_UNIT_FIELD | UNIT_GIVEN_BY_KEY
+        if (model.__name__, name) in NOT_A_QUANTITY:
+            continue
         if _holds_float(model, name) and name not in exempt:
             assert unit_of(name) is not None, f"{model.__name__}.{name} has no unit suffix"
 
@@ -225,9 +243,30 @@ def test_blind_ml_modules_reach_no_ground_truth_indirectly(relative: str) -> Non
         assert not module.startswith(INDIRECT_GROUND_TRUTH), f"{relative} imports {module}"
 
 
-def test_importing_blind_ml_loads_no_true_kinematics() -> None:
+def test_every_ml_module_except_assisted_is_checked_as_blind() -> None:
+    modules = {
+        path.relative_to(PACKAGE_DIR).as_posix() for path in (PACKAGE_DIR / "ml").rglob("*.py")
+    }
+    assert modules - {"ml/assisted.py"} == set(BLIND_ML_MODULES)
+
+
+@pytest.mark.parametrize("feature_set", ClusteringFeatureSet)
+@pytest.mark.parametrize("method", ClusteringMethod)
+def test_label_derived_benchmarks_stay_out_of_the_public_half(
+    tmp_path: Path, feature_set: ClusteringFeatureSet, method: ClusteringMethod
+) -> None:
+    private = StoreLayout(tmp_path).private_dir
+    assert benchmark_path(tmp_path, "toy", feature_set, method).is_relative_to(private)
+    embedding = embedding_benchmark_path(tmp_path, "toy", feature_set.value, method)
+    assert embedding.is_relative_to(private)
+
+
+@pytest.mark.parametrize("module", ["pipeline", "preprocessing", "clustering", "autoencoder"])
+def test_importing_blind_ml_loads_no_true_kinematics(module: str) -> None:
+    if module == "autoencoder":
+        pytest.importorskip("torch", reason="needs the optional cpu extra")
     code = (
-        "import sys, autotrace_ai.ml.pipeline, autotrace_ai.ml.preprocessing; "
+        f"import sys, autotrace_ai.ml.{module}; "
         "sys.exit(any(m.startswith(('autotrace_ai.ground_truth', 'autotrace_ai.safety', "
         "'autotrace_ai.storage.private', 'autotrace_ai.ml.assisted')) for m in sys.modules))"
     )

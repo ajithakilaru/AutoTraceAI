@@ -63,7 +63,9 @@ from the ego's own measurements.
 | `safety` | Deterministic safety oracle: geometry, metrics, requirements, verdict, failure signatures, report formatting. Reads true kinematics, never fault labels. | 6 (done) |
 | `storage` | The experiment store: `public` (DuckDB catalog, Parquet telemetry; blind-readable) and `private` (labels, true kinematics, evaluations, plans). | 7 (done) |
 | `datasets` | Dataset plans (sampling, variants, faults, pairs, run keys), grouped partitions, incremental generation with resume, validation and summary statistics. `datasets.analysis` joins runs with their labels and evaluations for the exploratory notebooks. Execution layer. | 7, 8 (done) |
-| `ml` | Feature engineering ([features.md](features.md)): run signals, event-aligned windows, the restricted feature set from public telemetry, versioned feature tables, development-only imputation and scaling, grouped folds, the generated feature catalog. Blind, except `ml.assisted`, which computes the simulator-assisted set from true kinematics and never reads labels. | 8 part A (done) |
+| `ml` | Feature engineering ([features.md](features.md)): run signals, event-aligned windows, the restricted feature set from public telemetry, versioned feature tables, development-only imputation and scaling, grouped folds, the generated feature catalog. `ml.clustering` implements blind PCA, K-Means and HDBSCAN. Blind, except `ml.assisted`, which computes the simulator-assisted set from true kinematics and never reads labels. | 8 part A and clustering (done) |
+| `ml.autoencoder` | Optional CPU PyTorch 1D convolutional telemetry autoencoder, sequence normalization/masking, checkpointing, latent embeddings and embedding clustering. Imports PyTorch only when the optional command is invoked. Blind: assisted sequences come from a loader in `ml.assisted`. | 15 (done) |
+| `benchmarks` | Offline hidden-label evaluation of clustering. It reads fault labels only after the blind clustering model is fitted and selected, and stores its scores in the ground-truth half. | 8 clustering (done) |
 | `diagnosis` | ML models over the restricted features; ranked hypotheses. | 8 part B |
 | `counterfactual` | Single-factor counterfactuals; deterministic verdict rule. | 9 |
 | `minimization` | Reduce a failing scenario to a minimal reproducer. | 10 |
@@ -247,8 +249,8 @@ sizes are in [datasets.md](datasets.md).
   inputs.
 - Fault labels (`ground_truth.faults`, `faults`, or the `ground_truth` package root,
   which re-exports them) are imported only by `ground_truth`, `faults`,
-  `interfaces.execution`, `storage.private`, `datasets`, `cli` and `data_dictionary`. The future benchmark evaluator
-  will be added to this list. `safety` and `telemetry` read true kinematics from
+  `interfaces.execution`, `storage.private`, `datasets`, `benchmarks`, `cli` and
+  `data_dictionary`. `safety` and `telemetry` read true kinematics from
   `ground_truth.reference`, `.telemetry` and `.evaluation` but are not on the list, and
   import no ML or LLM library.
 - `agents` calls other subpackages through typed tool functions only.

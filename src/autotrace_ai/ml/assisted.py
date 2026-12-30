@@ -8,7 +8,8 @@ not a blind module (``tests/test_boundary.py``).
 
 What is read, and what is not:
 
-* only the columns in :data:`ASSISTED_COLUMNS` of each run's telemetry table
+* only the columns in :data:`ASSISTED_COLUMNS` (features) and
+  :data:`SEQUENCE_COLUMNS` (autoencoder sequences) of each run's telemetry table
   (``ground_truth/telemetry/<run_id>.parquet``), plus the public catalog for the
   dataset's runs and scenarios;
 * never the ground-truth catalog (fault labels, safety evaluations, plans), the
@@ -24,6 +25,7 @@ The safety features reuse the oracle's functions in :mod:`autotrace_ai.safety.me
 so they equal the stored safety metrics.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 
@@ -31,6 +33,7 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
+from autotrace_ai.ml.events import ALIGNMENT_TOLERANCE_S
 from autotrace_ai.ml.features import (
     NAN,
     FeatureConfig,
@@ -48,7 +51,7 @@ from autotrace_ai.ml.pipeline import (
     table_path,
     write_table,
 )
-from autotrace_ai.ml.signals import FloatArray, RunSignals
+from autotrace_ai.ml.signals import BoolArray, FloatArray, RunSignals
 from autotrace_ai.safety.metrics import (
     brake_responses,
     critical_exposure_intervals,
@@ -76,7 +79,18 @@ ASSISTED_COLUMNS: Final = (
     "collision",
     "collision_actor_id",
 )
-"""The only telemetry-table columns this module reads."""
+"""The only telemetry-table columns the features read."""
+
+SEQUENCE_COLUMNS: Final = {
+    "true_ego_speed_mps": "ego_speed_mps",
+    "true_ego_acceleration_mps2": "ego_acceleration_mps2",
+    "true_distance_m": "true_distance_m",
+    "true_relative_velocity_mps": "true_relative_velocity_mps",
+    "target_acceleration_mps2": "target_acceleration_mps2",
+    "requested_acceleration_mps2": "requested_acceleration_mps2",
+}
+"""Autoencoder channel to telemetry-table column. With ``time_s``, the only columns
+:func:`assisted_sequence_loader` reads."""
 
 EXCLUDED_COLUMNS: Final = (
     "ideal_distance_m",
@@ -91,8 +105,10 @@ def _floats(values: list[Any]) -> FloatArray:
     return np.array([np.nan if value is None else float(value) for value in values])
 
 
-def read_true_columns(root: Path, run_id: str) -> dict[str, list[Any]]:
-    """Read the allowed columns of a run's telemetry table.
+def read_true_columns(
+    root: Path, run_id: str, names: tuple[str, ...] = ASSISTED_COLUMNS
+) -> dict[str, list[Any]]:
+    """Read the named columns of a run's telemetry table.
 
     Raises:
         FileNotFoundError: If the run has no telemetry table.
@@ -100,8 +116,43 @@ def read_true_columns(root: Path, run_id: str) -> dict[str, list[Any]]:
     path = StoreLayout(root).resolve(StoreLayout.private_telemetry(run_id))
     if not path.is_file():
         raise FileNotFoundError(path)
-    columns: dict[str, list[Any]] = pq.read_table(path, columns=list(ASSISTED_COLUMNS)).to_pydict()
+    columns: dict[str, list[Any]] = pq.read_table(path, columns=list(names)).to_pydict()
     return columns
+
+
+def assisted_sequence_loader(
+    root: Path, channels: tuple[str, ...], grid: FloatArray
+) -> Callable[[str, float], tuple[FloatArray, BoolArray]]:
+    """Return a loader of event-aligned true-kinematics sequences for the autoencoder.
+
+    Args:
+        root: Experiment store directory.
+        channels: Channel names, keys of :data:`SEQUENCE_COLUMNS`.
+        grid: Times relative to the anchor event, in seconds.
+
+    Returns:
+        A function of run ID and anchor time that gives ``(steps, channels)`` values,
+        NaN where missing, and which steps the run has a sample for.
+    """
+    columns_read = ("time_s", *(SEQUENCE_COLUMNS[name] for name in channels))
+
+    def load(run_id: str, anchor_time_s: float) -> tuple[FloatArray, BoolArray]:
+        columns = read_true_columns(root, run_id, columns_read)
+        times = _floats(columns["time_s"])
+        wanted = anchor_time_s + grid
+        index = np.searchsorted(times, wanted - ALIGNMENT_TOLERANCE_S)
+        clipped = np.minimum(index, len(times) - 1)
+        present = (index < len(times)) & (np.abs(times[clipped] - wanted) <= ALIGNMENT_TOLERANCE_S)
+        values = np.stack(
+            [
+                np.where(present, _floats(columns[name])[clipped], np.nan)
+                for name in columns_read[1:]
+            ],
+            axis=1,
+        )
+        return values, present
+
+    return load
 
 
 def safety_series(columns: dict[str, list[Any]], period_s: float) -> SafetySeries:
