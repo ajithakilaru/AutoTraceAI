@@ -12,7 +12,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
-from autotrace_ai.control.controller import AccAebController
 from autotrace_ai.counterfactual.engine import InvestigationOutcome, investigate
 from autotrace_ai.counterfactual.report import experiment_label, render_report
 from autotrace_ai.faults.composite import CompositeFaultInjector
@@ -33,18 +32,21 @@ from autotrace_ai.schemas.investigation import (
 from autotrace_ai.schemas.io import load_json, save_json
 from autotrace_ai.schemas.safety import Verdict
 from autotrace_ai.schemas.scenario import ScenarioConfig
+from autotrace_ai.schemas.system import Pipeline, SystemVersion
 from autotrace_ai.simulation.errors import SimulationError
-from autotrace_ai.simulation.observation import IdealLeadObservationProcessor
 from autotrace_ai.simulation.runner import run_scenario
 from autotrace_ai.storage.layout import StoreLayout
 from autotrace_ai.storage.private import GroundTruthStore
 from autotrace_ai.storage.public import PublicRun, PublicStore
+from autotrace_ai.systems.pipeline import build_system
 from autotrace_ai.telemetry.metadata import experiment_metadata, simulation_result
 
 RESULT_FILE: Final = "investigation.json"
 REPORT_FILE: Final = "report.md"
 OPERATOR_FILE: Final = "investigation.json"
 OPERATOR_REPORT_FILE: Final = "safety_comparison.md"
+
+_BASIC: Final = SystemVersion(name="basic", pipeline=Pipeline.BASIC)
 
 
 class HiddenRunSimulator:
@@ -73,6 +75,7 @@ class HiddenRunSimulator:
                 {*setup.intervention.restore_nominal, *intervention.restore_nominal}
             )
         )
+        controller, observation_processor = build_system(setup.system or _BASIC)
         injector = CompositeFaultInjector(setup.faults[1:])
         injector.reset(setup.faults[0], scenario, restored)
         try:
@@ -83,8 +86,8 @@ class HiddenRunSimulator:
             outcome = run_scenario(
                 scenario,
                 self._backend,
-                AccAebController(),
-                IdealLeadObservationProcessor(),
+                controller,
+                observation_processor,
                 run_id=run_id,
                 fault_injector=injector,
             )

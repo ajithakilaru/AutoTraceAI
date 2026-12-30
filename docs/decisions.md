@@ -1119,3 +1119,32 @@ Decision:
 
 Consequences: The strict predicate can keep more than a person would. A result is one folder
 with the layout of a store, like an investigation. `write_runs` is shared between the two.
+
+## ADR-049: Regression tests compare versions of the driving software
+
+Date: 2026-12-30. Status: Accepted.
+
+Context: A regression test needs something that can regress. Injected faults are hidden and
+switched on from outside, so turning one off would not be a correction of the software.
+
+Decision:
+
+- Versions of the driving software are public configurations of real code in `systems`. Three
+  carry an intentional defect of their own, and one corrects them. The fault injector is off.
+- `HiddenSetup` can name a version, so minimization works on version failures unchanged.
+- A case is a JSON definition with the scenario, seed, signature, requirements, recorded
+  version and simulator version. One data-driven pytest module runs all of them. Generated
+  Python would repeat the same code in every case.
+- The recorded version must repeat the recorded failure under the strict predicate of ADR-048.
+  If it does not, the comparison is invalid and the suite is not satisfied, because the case
+  no longer proves that it detects the defect.
+- The outcome is a pure function of the two runs, applied again on loading. A candidate that
+  violates a requirement the baseline satisfies is a new regression, even if both fail.
+- All requirements are judged for both versions. The runner has no option to relax any, and an
+  edited definition does not match its hash.
+- An unsatisfied suite has its own exit code, 3, so that it is never confused with a crash.
+- Continuous integration is split into code quality and simulation. The simulation workflow
+  also checks that a defective candidate is refused, so the gate itself is tested.
+
+Consequences: A HighwayEnv upgrade makes every comparison invalid until the cases are exported
+again. That is intended.

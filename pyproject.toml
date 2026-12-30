@@ -41,6 +41,7 @@ dev = [
     "nbformat>=5.11.1",
     "pandas-stubs>=3.1.2.261202",
     "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.17.7",
     "types-pyyaml>=6.0.12.20261206",
 ]
@@ -57,6 +58,18 @@ addopts = ["-ra", "--strict-markers", "--strict-config"]
 xfail_strict = true
 markers = [
     "render: needs pygame offscreen rendering",
+]
+
+[tool.coverage.run]
+source = ["autotrace_ai"]
+branch = true
+
+[tool.coverage.report]
+skip_covered = true
+exclude_also = [
+    "if TYPE_CHECKING:",
+    # Bodies of Protocol methods.
+    "^\\s*\\.\\.\\.$",
 ]
 
 [tool.ruff]

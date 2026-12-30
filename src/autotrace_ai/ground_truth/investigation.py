@@ -10,6 +10,7 @@ from autotrace_ai.schemas.base import RunId, StrictModel
 from autotrace_ai.schemas.intervention import Intervention
 from autotrace_ai.schemas.safety import RequirementSet, SafetyEvaluationConfig
 from autotrace_ai.schemas.scenario import ScenarioConfig
+from autotrace_ai.schemas.system import SystemVersion
 
 
 class HiddenSetup(StrictModel):
@@ -29,6 +30,11 @@ class HiddenSetup(StrictModel):
     )
     oracle: SafetyEvaluationConfig = Field(
         default_factory=SafetyEvaluationConfig, description="Settings of the safety oracle."
+    )
+
+    system: SystemVersion | None = Field(
+        default=None,
+        description="Version of the driving software. Null for the basic pipeline.",
     )
 
     @model_validator(mode="after")

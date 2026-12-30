@@ -189,6 +189,11 @@ The system shall generate a regression test from a minimized scenario.
   can be run with `uv run pytest` without manual edits.
 - AC3: The test records the seed, configuration hash and originating run identifier.
 
+Met by `autotrace-ai regression`, with one difference to AC1: the generated artefact is a JSON
+definition that includes the scenario, and one data-driven test,
+`tests/test_regression_cases.py`, runs every definition. No Python is generated. See
+[regression.md](regression.md).
+
 ### FR-11 Agentic orchestration (Phase 12)
 
 The system shall orchestrate the diagnosis workflow as a LangGraph graph.

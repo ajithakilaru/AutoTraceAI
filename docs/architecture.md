@@ -73,7 +73,8 @@ from the ego's own measurements.
 | `diagnosis` | Ranked hypotheses for failed runs from the restricted features, by a stored model and by a label-free baseline. Blind. | 8 part B (done) |
 | `counterfactual` | Blind investigation engine: hypotheses from telemetry, component repairs, evidence, findings, strategies and the public report. Reaches the simulator only through `interfaces.blind.CounterfactualSimulator`. | 9 (done) |
 | `minimization` | Blind reduction of a failing scenario by delta debugging: rules and dependencies, failure predicate, search, optional rounding and report. Uses the same protocol as `counterfactual`. | 10 (done) |
-| `regression` | Emit a pytest test and scenario file. | 11 |
+| `systems` | Versions of the observation processing and controller, three with an intentional synthetic defect. | 11 (done) |
+| `regression` | Blind: case definitions, suite runner, classification and report. Reaches the simulator only through `interfaces.blind.SystemRunner`; `faults.regression` implements and stores it. | 11 (done) |
 | `agents` | LangGraph workflow and typed tools; deterministic fallback policy; reports. | 12 |
 | `dashboard` | Streamlit and Plotly views over stored results. | 13 |
 

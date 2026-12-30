@@ -24,6 +24,7 @@ Commands:
 * ``autoencoder``: the same for embeddings of an optional PyTorch telemetry autoencoder.
 * ``investigate``: test failure hypotheses of a failed run by counterfactual simulation.
 * ``minimize``: shrink the scenario of a failed run while the same failure is preserved.
+* ``regression``: export regression cases and run them against two software versions.
 * ``train-diagnosis``: train the diagnosis model on the labels of development failures.
 * ``diagnose``: rank failure hypotheses of failed runs from public data only.
 * ``score-diagnosis``: score stored diagnoses against the hidden fault labels.
@@ -47,6 +48,7 @@ import tempfile
 import time
 from collections.abc import Sequence
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -128,6 +130,12 @@ from autotrace_ai.faults.minimization import (
     run_minimization,
     save_minimization,
 )
+from autotrace_ai.faults.regression import RESULT_FILE as REGRESSION_FILE
+from autotrace_ai.faults.regression import (
+    BackendSystemRunner,
+    export_minimization,
+    save_suite,
+)
 from autotrace_ai.ground_truth.dataset import DatasetConfig, PlanStatus
 from autotrace_ai.ground_truth.evaluation import SafetyEvaluation
 from autotrace_ai.ground_truth.faults import ExperimentSpec, FaultConfig, FaultType
@@ -151,6 +159,9 @@ from autotrace_ai.ml.clustering import (
 )
 from autotrace_ai.ml.features import FeatureSet
 from autotrace_ai.ml.pipeline import FeatureTableManifest, restricted_feature_table, table_path
+from autotrace_ai.regression.cases import load_cases, nominal_case, save_case
+from autotrace_ai.regression.report import SCOPE_NOTE, comparison_rows, summary_lines
+from autotrace_ai.regression.runner import run_suite
 from autotrace_ai.safety.evaluator import evaluate_run
 from autotrace_ai.safety.report import format_requirement, metric_lines
 from autotrace_ai.safety.signature import failure_signature
@@ -173,8 +184,10 @@ from autotrace_ai.schemas.investigation import (
 )
 from autotrace_ai.schemas.io import load_json, load_scenario
 from autotrace_ai.schemas.minimization import MinimizationConfig
+from autotrace_ai.schemas.regression import RegressionOutcome
 from autotrace_ai.schemas.safety import RequirementSet, SafetyEvaluationConfig, Verdict
 from autotrace_ai.schemas.scenario import ControllerParameters, ScenarioConfig
+from autotrace_ai.schemas.system import SystemVersion
 from autotrace_ai.simulation.controllers import ConstantAccelerationController
 from autotrace_ai.simulation.errors import SimulationError
 from autotrace_ai.simulation.highway_env_backend import HighwayEnvBackend, RenderMode
@@ -189,6 +202,8 @@ from autotrace_ai.training.diagnosis import train_diagnosis_model
 EXIT_OK = 0
 EXIT_SIMULATION_FAILED = 1
 EXIT_INVALID_INPUT = 2
+EXIT_NOT_SATISFIED = 3
+"""A regression suite ran correctly and the candidate does not satisfy it."""
 
 DEFAULT_STORE = Path("data/store")
 """Default experiment store of the dataset commands (git-ignored)."""
@@ -205,6 +220,68 @@ def _add_failed_run_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--store", type=Path, help="experiment store that holds the failed run")
     parser.add_argument("--run", help="run identifier in that store")
+
+
+def _add_regression_parser(
+    commands: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    parser = commands.add_parser(
+        "regression",
+        help="export and run regression tests of versions of the driving software",
+        description="Regression tests run one scenario with a baseline and a candidate "
+        "version and classify what changed. A simulated safety failure of a defective "
+        "baseline is expected; the exit code says whether the candidate satisfies the suite.",
+    )
+    actions = parser.add_subparsers(dest="action", required=True)
+    run = actions.add_parser(
+        "run",
+        help="run the regression cases against a baseline and a candidate version",
+        description="Exit code 0: the candidate satisfies every case. 3: a failure persists "
+        "or is new. 1: a comparison is invalid. 2: unusable input.",
+    )
+    run.add_argument(
+        "--cases",
+        type=Path,
+        default=Path("regression/cases"),
+        help="folder of case definitions (default: regression/cases)",
+    )
+    run.add_argument(
+        "--candidate",
+        type=Path,
+        default=Path("configs/systems/acc_v1_2.json"),
+        help="version under test (default: the corrected version, configs/systems/acc_v1_2.json)",
+    )
+    run.add_argument(
+        "--baseline", type=Path, help="version to compare with (default: each case's recorded one)"
+    )
+    run.add_argument(
+        "--output",
+        type=Path,
+        default=Path("data/regression"),
+        help="folder for the results (default: data/regression)",
+    )
+    export = actions.add_parser(
+        "export",
+        help="turn a minimized failure, or a passed scenario, into a regression case",
+        description="Runs the scenario once more and writes a definition only if the version "
+        "shows the minimized failure, or passes in the case of --nominal.",
+    )
+    source = export.add_mutually_exclusive_group(required=True)
+    source.add_argument("--minimization", type=Path, help="result folder of `minimize`")
+    source.add_argument("--nominal", type=Path, help="scenario file that the version passes")
+    export.add_argument(
+        "--system",
+        type=Path,
+        help="version of the driving software (default: the one that was minimized)",
+    )
+    export.add_argument("--name", required=True, help="name of the case and its file")
+    export.add_argument("--description", default="", help="what the case guards")
+    export.add_argument(
+        "--output",
+        type=Path,
+        default=Path("regression/cases"),
+        help="folder for the definition (default: regression/cases)",
+    )
 
 
 def _add_minimize_parser(
@@ -244,6 +321,11 @@ def _add_minimize_parser(
         type=int,
         default=defaults.max_numeric_simulations,
         help="most simulations for --numbers; also counts towards --budget (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--system",
+        type=Path,
+        help="version of the driving software that ran the scenario file (configs/systems)",
     )
     parser.add_argument("--export", type=Path, help="also write the minimized scenario here")
     parser.add_argument(
@@ -634,6 +716,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_investigate_parser(commands)
     _add_minimize_parser(commands)
+    _add_regression_parser(commands)
     for command, summary, description in (
         (
             "train-diagnosis",
@@ -1700,7 +1783,12 @@ def _minimize(args: argparse.Namespace) -> int:
             simplify_numbers=args.numbers,
             max_numeric_simulations=args.numbers_budget,
         )
+        if args.system is not None and args.store is not None:
+            raise ValueError("--system applies to a scenario file, not to a stored run")
         setup, original = _failed_run_source(args)
+        if args.system is not None:
+            system = load_json(args.system, SystemVersion)
+            setup = setup.model_copy(update={"system": system})
         with HighwayEnvBackend() as backend:
             original, summary = _observed_failure(setup, original, backend, "minimized")
             root = args.output / minimization_id(summary, config)
@@ -1746,6 +1834,71 @@ def _minimize(args: argparse.Namespace) -> int:
     ]
     print("\n".join(lines))
     return EXIT_OK if result.reproduced else EXIT_SIMULATION_FAILED
+
+
+def _export_case(args: argparse.Namespace) -> int:
+    try:
+        system = None if args.system is None else load_json(args.system, SystemVersion)
+        with HighwayEnvBackend() as backend:
+            if args.minimization is not None:
+                case = export_minimization(
+                    args.minimization,
+                    args.name,
+                    backend,
+                    system=system,
+                    description=args.description,
+                )
+            else:
+                if system is None:
+                    raise ValueError("--nominal needs --system")
+                scenario = load_scenario(args.nominal)
+                run_id = "nominal-" + scenario.scenario_hash()[:12]
+                observed = BackendSystemRunner(backend).run(system, scenario, run_id=run_id)
+                case = nominal_case(
+                    args.name, scenario, observed, system, description=args.description
+                )
+        path = save_case(case, args.output)
+    except (FileNotFoundError, FileExistsError, ValueError) as exc:
+        if isinstance(exc, FileExistsError):
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_INVALID_INPUT
+        return _input_error(exc, args)
+    print(f"{case.kind.value} case written to {path}; review it and commit it")
+    return EXIT_OK
+
+
+def _run_regression(args: argparse.Namespace) -> int:
+    started = time.perf_counter()
+    try:
+        cases = load_cases(args.cases)
+        candidate = load_json(args.candidate, SystemVersion)
+        baseline = None if args.baseline is None else load_json(args.baseline, SystemVersion)
+    except (FileNotFoundError, ValueError) as exc:
+        return _input_error(exc, args)
+    with HighwayEnvBackend() as backend:
+        outcome = run_suite(
+            cases,
+            candidate,
+            BackendSystemRunner(backend),
+            created_at_utc=datetime.now(UTC),
+            baseline=baseline,
+        )
+    root = save_suite(args.output, outcome)
+    report = outcome.report
+    print(f"regression    : {report.report_id}, candidate {candidate.name}")
+    for name, before, after, result, accepted in comparison_rows(report):
+        print(f"\n{name}: {result} (satisfied: {accepted})\n  {before}\n  {after}")
+    for comparison in report.comparisons:
+        for problem in comparison.problems:
+            print(f"  problem in {comparison.case_name}: {problem}")
+    print()
+    print("\n".join(summary_lines(report)))
+    print(f"\nnote          : {SCOPE_NOTE}")
+    print(f"results       : {root / 'public' / REGRESSION_FILE}")
+    print(f"wall time     : {time.perf_counter() - started:.2f} s")
+    if any(c.outcome is RegressionOutcome.INVALID_COMPARISON for c in report.comparisons):
+        return EXIT_SIMULATION_FAILED
+    return EXIT_OK if report.accepted else EXIT_NOT_SATISFIED
 
 
 def _dataset_name(args: argparse.Namespace) -> str | None:
@@ -1945,6 +2098,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _investigate(args)
     if args.command == "minimize":
         return _minimize(args)
+    if args.command == "regression":
+        return _export_case(args) if args.action == "export" else _run_regression(args)
     if args.command == "strategy-benchmark":
         return _strategy_benchmark(args)
     if args.command in _DIAGNOSIS_COMMANDS:

@@ -127,7 +127,8 @@ def test_importing_public_code_does_not_load_ground_truth() -> None:
         "autotrace_ai.ml.pipeline, autotrace_ai.ml.preprocessing, autotrace_ai.ml.catalog, "
         "autotrace_ai.ml.clustering, autotrace_ai.diagnosis.ranking, "
         "autotrace_ai.counterfactual.engine, autotrace_ai.counterfactual.report, "
-        "autotrace_ai.minimization.engine, autotrace_ai.minimization.report; "
+        "autotrace_ai.minimization.engine, autotrace_ai.minimization.report, "
+        "autotrace_ai.regression.runner, autotrace_ai.regression.report; "
         "sys.exit(any(m.startswith(('autotrace_ai.ground_truth', 'autotrace_ai.faults')) "
         "for m in sys.modules))"
     )

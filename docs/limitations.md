@@ -351,6 +351,19 @@ Details in [datasets.md](datasets.md).
 - Scripted traffic does not react to other vehicles. With reactive traffic, removing one actor
   could change the behaviour of others, and the search would need more simulations.
 
+## Regression tests
+
+- The suite holds three failure cases and six nominal ones, all scripted, in one simulator with
+  one controller tuning. Passing it says nothing about other situations and is not a safety
+  validation.
+- The defects are synthetic and were put in on purpose. The corrected version removes them by
+  configuration of the same code, so the suite does not show how well a correction written
+  without knowing the defect would do.
+- The corrected version behaves like the reference in the compared scenarios. It still fails
+  the scenarios that are too demanding for the controller.
+- A case is valid for one simulator version. After an upgrade the cases must be reviewed and
+  exported again.
+
 ## Agent and LLM
 
 - The LLM plans tool calls and writes summaries. Its text can be wrong or incomplete.

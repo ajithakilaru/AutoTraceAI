@@ -1,0 +1,105 @@
+# Headless simulations and regression tests of the simulation-only driving software.
+# Defective versions are expected to fail in simulation; that alone never makes a job red.
+# See docs/regression.md for the exit codes.
+name: Simulation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: simulation-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  deterministic:
+    name: deterministic simulations (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked
+      # Two processes must give the same digest of the exact true-state trace.
+      - name: Repeat headless simulations
+        run: |
+          mkdir -p reports
+          for name in emergency_braking cut_in stop_and_go; do
+            for attempt in 1 2; do
+              uv run --no-sync autotrace-ai simulate "configs/scenarios/$name.json" \
+                > "reports/$name-$attempt.txt"
+              grep "trace digest" "reports/$name-$attempt.txt" > "reports/$name-$attempt.digest"
+            done
+            cat "reports/$name-1.digest"
+            cmp "reports/$name-1.digest" "reports/$name-2.digest"
+          done
+      # The same digests are committed, so both operating systems must agree with them.
+      - name: Compare with the committed reference runs
+        run: uv run --no-sync pytest tests/test_golden_runs.py
+      # Renders on a machine without a display.
+      - name: Render demonstration
+        run: >-
+          uv run --no-sync autotrace-ai simulate configs/scenarios/cut_in.json
+          --gif reports/cut_in.gif --gif-every 2
+      - name: Upload simulation output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulations-${{ matrix.os }}
+          path: reports/
+          if-no-files-found: error
+          retention-days: 14
+
+  regression:
+    name: regression tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Corrected version against the regression suite
+        run: uv run --no-sync autotrace-ai regression run --output reports/regression
+      # The gate must also be able to fail: a defective candidate has to give exit code 3.
+      - name: A defective version does not satisfy the suite
+        run: |
+          code=0
+          uv run --no-sync autotrace-ai regression run \
+            --candidate configs/systems/acc_v1_1_brake_queue.json \
+            --output reports/regression-defective || code=$?
+          echo "exit code $code, expected 3"
+          test "$code" -eq 3
+      - name: Show the report
+        if: always()
+        run: cat reports/regression/*/public/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload regression results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-${{ matrix.os }}
+          path: reports/
+          if-no-files-found: error
+          retention-days: 14
