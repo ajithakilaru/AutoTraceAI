@@ -107,7 +107,7 @@ uv run autotrace-ai regression export --name my_nominal_case \
 ```
 
 The export runs the scenario once more and writes nothing unless the version behaves as
-claimed. `tests/test_regression_cases.py` picks up every definition, so a new case needs no
+claimed. `tests/regression/test_regression_cases.py` picks up every definition, so a new case needs no
 code. A failure that came from an injected fault can be exported only with a `--system` that
 shows the same failure.
 
@@ -152,6 +152,6 @@ uv run ruff check .
 uv run ruff format --check .
 uv run mypy
 uv run pytest --cov
-uv run pytest tests/test_golden_runs.py
+uv run pytest tests/regression/test_golden_runs.py
 uv run autotrace-ai regression run
 ```

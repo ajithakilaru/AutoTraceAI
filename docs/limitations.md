@@ -366,8 +366,28 @@ Details in [datasets.md](datasets.md).
 
 ## Agent and LLM
 
-- The LLM plans tool calls and writes summaries. Its text can be wrong or incomplete.
+- The LLM plans tool calls and words findings. Its text can be wrong or incomplete.
   All metrics and verdicts come from deterministic code and are the authoritative record.
+- Findings are checked for references, numbers, statuses and some words, not for meaning. A
+  sentence that words a cited verdict wrongly can pass.
+- Without a language model, requests are read by keywords. The rules met 1 of 15 loosely worded
+  evaluation questions.
+- No language model has been evaluated. The mocked models in the tests show that the limits
+  hold, not that a real model investigates well.
+- The questions and the rules have the same author, so the score of the rules on the first
+  question set is optimistic.
+- The approval limits (5 simulations per call, 10 in total) are project-specific choices.
+- With a language model, the request and public metrics leave the machine.
+
+## Dashboard
+
+- It serves one user on one machine and has no login. It listens on 127.0.0.1 only.
+- A started experiment cannot be cancelled. The list of active experiments and the conversation
+  are lost when the server stops; finished results are kept.
+- The pages were checked in Chrome on Windows only. The automated tests cover the content of
+  the pages, not their layout.
+- The Ground-truth Evaluation page is separated by code and a switch, not by access rights.
+  Whoever runs the dashboard can read the hidden labels.
 
 ## Safety and standards
 

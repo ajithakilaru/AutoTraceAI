@@ -209,7 +209,7 @@ The results are only as good as this model. In particular:
 - HighwayEnv draws one random action inside its own `reset` to fill its info
   dictionary. AutoTrace never uses that action.
 - Randomly sampled actions are used in exactly one place: the installation smoke test
-  `tests/test_highway_install.py`, which runs the stock `highway-v0` environment.
+  `tests/integration/test_highway_install.py`, which runs the stock `highway-v0` environment.
 
 ### Trace digest and golden runs
 
@@ -220,7 +220,7 @@ The results are only as good as this model. In particular:
   one line.
 - `tests/golden/simulation_runs.json` stores the digest, the per-step digests and the
   outcome of six reference runs: each example scenario with the ACC/AEB controller and with
-  the constant-speed controller. `tests/test_golden_runs.py` reruns them and requires
+  the constant-speed controller. `tests/regression/test_golden_runs.py` reruns them and requires
   bit-identical results. On a mismatch it reports the first differing control step and
   the platform and package versions on both sides.
 - CI runs the golden test on Linux and on Windows against the same file. A passing CI run
@@ -265,11 +265,11 @@ results silently. Three safeguards:
 
 1. `pyproject.toml` pins `highway-env>=1.12.2,<1.13`, and `uv.lock` pins the exact
    version. A test fails if the upper bound is removed.
-2. `tests/test_highway_env_contract.py` checks, by name, every HighwayEnv internal the
+2. `tests/integration/test_highway_env_contract.py` checks, by name, every HighwayEnv internal the
    adapter relies on: overridden method signatures, configuration keys, the
    `ContinuousAction` options, constructor parameters, the attributes read and set,
    that per-vehicle `MAX_SPEED` takes effect and that the `color` attribute is drawn.
-3. `tests/test_golden_runs.py` detects any change in simulated behaviour.
+3. `tests/regression/test_golden_runs.py` detects any change in simulated behaviour.
 
 To upgrade:
 
@@ -278,9 +278,9 @@ To upgrade:
 uv lock --upgrade-package highway-env
 uv sync
 # 2. The contract test names any internal that changed; adapt highway_env_backend.py.
-uv run pytest tests/test_highway_env_contract.py
+uv run pytest tests/integration/test_highway_env_contract.py
 # 3. The golden test shows whether results changed, and from which step.
-uv run pytest tests/test_golden_runs.py
+uv run pytest tests/regression/test_golden_runs.py
 # 4. Only if the change is understood and accepted: regenerate and record it.
 uv run python -m tests.golden_runs
 uv run pytest

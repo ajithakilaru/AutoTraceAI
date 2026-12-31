@@ -31,8 +31,8 @@ campaigns. Phases 8 to 15 keep their numbers (ADR-027).
 | 9 | Counterfactual validation | Complete (2026-12-30) |
 | 10 | Scenario minimization | Complete (2026-12-30) |
 | 11 | Regression test generation | Complete (2026-12-30) |
-| 12 | Agentic orchestration | Not started |
-| 13 | Dashboard | Not started |
+| 12 | Agentic orchestration | Complete (2026-12-30) |
+| 13 | Dashboard | Complete (2026-12-31) |
 | 14 | Evaluation and release | Not started |
 | 15 | Optional: PyTorch research extension | Complete (2026-12-29): CPU telemetry autoencoder |
 | Later | Optional: CARLA backend | Not scheduled |
@@ -432,7 +432,7 @@ Requirements: FR-08. Completed 2026-12-30; ADR-046.
   no advantage on unseen ones ([strategy_benchmark.md](strategy_benchmark.md)).
 
 Exit criteria: for a known injected fault, the matching counterfactual is judged
-supported and an unrelated one is not. Met: `tests/test_counterfactual.py`.
+supported and an unrelated one is not. Met: `tests/integration/test_counterfactual.py`.
 
 ## Phase 10: Scenario minimization (complete)
 
@@ -464,23 +464,34 @@ Requirements: FR-10. New development dependency: `pytest-cov`. See
 
 Exit criteria: a generated test runs under `uv run pytest` and detects the failure. Met.
 
-## Phase 12: Agentic orchestration
+## Phase 12: Agentic orchestration (complete)
 
-Requirements: FR-11, FR-13. New dependencies: `langgraph`.
+Requirements: FR-11, FR-13. New dependencies: `langgraph`, `langchain-openai`. See
+[agent.md](agent.md) and ADR-050.
 
-- LangGraph workflow over typed tools for the steps of phases 5 to 11.
-- Deterministic policy so the workflow runs without an LLM.
-- Diagnosis report.
+- LangGraph workflow over ten typed tools that call the existing engines, with a budget, an
+  iteration limit and approval by a person for expensive experiments.
+- Fixed rules by default; optionally a language model through OpenRouter.
+- Every finding cites runs and metrics and is checked by code before it is reported.
+- 39 evaluation questions and 15 paraphrases, scored without a language model as judge.
+- `autotrace-ai agent ask` and `agent evaluate`, and a [demonstration](agent_demo.md).
 
-Exit criteria: the end-to-end workflow passes in CI without an API key.
+Exit criteria: the end-to-end workflow passes in CI without an API key. The tests that do so
+pass locally; mocked models stand in for real ones.
 
-## Phase 13: Dashboard
+Open: no language model has been evaluated, and the agent does not export regression cases.
 
-Requirements: FR-12. New dependencies: `streamlit`, `plotly`.
+## Phase 13: Dashboard (complete)
 
-- Run browser, telemetry plots, diagnosis report view.
+Requirements: FR-12. New dependencies: `streamlit`, `plotly`. See [dashboard.md](dashboard.md)
+and ADR-051.
 
-Exit criteria: the dashboard starts and displays a stored run and its findings.
+- Ten blind pages over the existing engines, and a separate page for hidden labels.
+- Experiments run in the background, without duplicates, bounded and with approval.
+- Tests drive the pages with Streamlit's AppTest and real simulations.
+
+Exit criteria: the dashboard starts and displays a stored run and its findings. Checked in
+Chrome with the sample data and with the full experiment store.
 
 ## Phase 14: Evaluation and release
 

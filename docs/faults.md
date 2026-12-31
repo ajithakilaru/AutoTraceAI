@@ -43,14 +43,14 @@ the injector's fault configuration is never passed to it.
 | Perceived observation, command, controller status (`TelemetrySample`) | public | everyone, including blind diagnosis |
 | Component interventions (`Intervention`) | public | everyone; names components, never faults |
 
-`tests/test_boundary.py` checks this in three ways:
+`tests/integration/test_boundary.py` checks this in three ways:
 
 - Blind packages (`schemas`, `scenarios`, `control`, `diagnosis`, `counterfactual`, ...)
   import neither `ground_truth` nor `faults`.
 - Importing the public packages in a fresh interpreter loads neither.
 - Only the modules listed in `FAULT_READERS` import fault labels at all.
 
-`tests/test_fault_integration.py` checks that a faulty run's public telemetry contains
+`tests/integration/test_fault_integration.py` checks that a faulty run's public telemetry contains
 no fault, bias, delay, true or applied value.
 
 ## Mechanisms
@@ -123,7 +123,7 @@ starts at activation time `t_a`:
 | Memory | Values that can no longer be delivered are dropped: at most one delay's worth is kept. |
 | Order | Push times must increase strictly and read times must not decrease; otherwise `ValueError`. |
 
-Tests: `tests/test_fault_buffers.py` covers each rule, and `tests/test_fault_injector.py`
+Tests: `tests/unit/test_fault_buffers.py` covers each rule, and `tests/unit/test_fault_injector.py`
 covers each mechanism with hand-written inputs.
 
 ## Component interventions
@@ -190,7 +190,7 @@ time the signals and the vehicle states differed. It makes no safety verdict.
 
 All runs: HighwayEnv 1.12.2, controller `v1_clean`, seed 42, Windows, measured from the
 true trace. These are observations, not safety verdicts. Each row is checked exactly by
-`tests/test_fault_integration.py::test_sample_configuration_outcome`.
+`tests/integration/test_fault_integration.py::test_sample_configuration_outcome`.
 
 ### Sample configurations
 

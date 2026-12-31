@@ -8,8 +8,8 @@ from pydantic import ValidationError
 
 import autotrace_ai
 from autotrace_ai.config import AutoTraceConfig, PathsConfig, config_hash, load_config
+from tests.conftest import REPO_ROOT
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = REPO_ROOT / "configs" / "default.yaml"
 
 SUBPACKAGES = [

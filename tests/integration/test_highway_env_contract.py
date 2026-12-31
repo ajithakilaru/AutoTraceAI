@@ -3,7 +3,7 @@
 ``highway_env_backend.py`` subclasses HighwayEnv classes, overrides private methods and
 reads vehicle attributes (ADR-014). HighwayEnv does not promise to keep these stable.
 The version is pinned below the next minor release; before raising that pin, run this
-file: a failure names the internal that changed. Then run ``tests/test_golden_runs.py``,
+file: a failure names the internal that changed. Then run ``tests/regression/test_golden_runs.py``,
 which shows whether simulated behaviour changed. See "Upgrading HighwayEnv" in
 ``docs/simulation.md``.
 """

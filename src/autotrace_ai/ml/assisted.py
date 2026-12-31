@@ -4,7 +4,7 @@ These features use ground truth that no vehicle has: the true clearance and rela
 velocity of the vehicle ahead, and its true acceleration. They are an upper-bound
 reference for what perfect knowledge of the physical situation adds, and a check of the
 restricted features. They are never an input of blind diagnosis, and this module is
-not a blind module (``tests/test_boundary.py``).
+not a blind module (``tests/integration/test_boundary.py``).
 
 What is read, and what is not:
 

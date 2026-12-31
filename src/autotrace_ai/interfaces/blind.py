@@ -63,6 +63,22 @@ class CounterfactualSimulator(Protocol):
 
 
 @runtime_checkable
+class StoredRunSimulators(Protocol):
+    """Gives a counterfactual simulator for a stored run.
+
+    The implementation looks up the hidden configuration of the run and keeps it.
+    """
+
+    def simulator_for(self, run_id: str) -> CounterfactualSimulator:
+        """Return the simulator of a stored run.
+
+        Raises:
+            KeyError: If the run is not recorded.
+        """
+        ...
+
+
+@runtime_checkable
 class SystemRunner(Protocol):
     """Runs a named version of the driving software for a regression test."""
 

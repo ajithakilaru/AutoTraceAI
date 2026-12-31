@@ -25,6 +25,9 @@ Commands:
 * ``investigate``: test failure hypotheses of a failed run by counterfactual simulation.
 * ``minimize``: shrink the scenario of a failed run while the same failure is preserved.
 * ``regression``: export regression cases and run them against two software versions.
+* ``agent ask``: answer a request about recorded runs with the LangGraph workflow, by fixed
+  rules or, with ``--mode llm``, with a language model. ``agent evaluate`` scores it.
+* ``dashboard``: open the Streamlit dashboard in the browser.
 * ``train-diagnosis``: train the diagnosis model on the labels of development failures.
 * ``diagnose``: rank failure hypotheses of failed runs from public data only.
 * ``score-diagnosis``: score stored diagnoses against the hidden fault labels.
@@ -43,10 +46,12 @@ larger than allowed.
 
 import argparse
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -56,6 +61,14 @@ import pandas as pd
 from numpy.typing import NDArray
 from pydantic import ValidationError
 
+from autotrace_ai.agents.evaluation import load_questions, render_evaluation
+from autotrace_ai.agents.graph import InvestigationWorkflow
+from autotrace_ai.agents.llm_policy import LlmPolicy
+from autotrace_ai.agents.policy import AgentPolicy, DeterministicPolicy
+from autotrace_ai.agents.provider import OpenRouterModel
+from autotrace_ai.agents.report import render_report as render_agent_report
+from autotrace_ai.agents.settings import agent_config, llm_settings
+from autotrace_ai.agents.tools import Toolbox
 from autotrace_ai.benchmarks.clustering import (
     ClusteringBenchmark,
     benchmark_clustering,
@@ -98,6 +111,12 @@ from autotrace_ai.diagnosis.ranking import (
     diagnoses_path,
     model_path,
     write_json,
+)
+from autotrace_ai.faults.agent import RECORD_FILE as AGENT_RECORD_FILE
+from autotrace_ai.faults.agent import (
+    HiddenStoreSimulators,
+    evaluate_question,
+    save_agent_investigation,
 )
 from autotrace_ai.faults.counterfactual import (
     OPERATOR_REPORT_FILE,
@@ -166,6 +185,7 @@ from autotrace_ai.safety.evaluator import evaluate_run
 from autotrace_ai.safety.report import format_requirement, metric_lines
 from autotrace_ai.safety.signature import failure_signature
 from autotrace_ai.scenarios.feasibility import ScenarioFeasibilityError
+from autotrace_ai.schemas.agent import ApprovalRequest, PolicyKind
 from autotrace_ai.schemas.clustering import ClusteringFeatureSet, ClusteringMethod
 from autotrace_ai.schemas.dataset import PartitionName
 from autotrace_ai.schemas.diagnosis import DiagnosisMethod, DiagnosisModel, DiagnosisSet
@@ -397,6 +417,80 @@ def _add_investigate_parser(
     parser.add_argument(
         "--rerun", action="store_true", help="simulate again even if the result is stored"
     )
+
+
+def _add_agent_parser(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    parser = commands.add_parser(
+        "agent",
+        help="investigate recorded runs on request, with evidence for every finding",
+        description="The agent reads the public half of a store and tests hypotheses by "
+        "counterfactual simulation. It never sees injected faults. The default mode needs no "
+        "language model; --mode llm reads the variables described in .env.example.",
+    )
+    actions = parser.add_subparsers(dest="action", required=True)
+    ask = actions.add_parser("ask", help="answer one request")
+    ask.add_argument("request", help="what to find out, in words")
+    ask.add_argument(
+        "--store",
+        type=Path,
+        default=Path("data/store"),
+        help="experiment store with the recorded runs (default: data/store)",
+    )
+    ask.add_argument(
+        "--budget", type=int, help="most simulations (default: MAX_INVESTIGATION_RUNS or 20)"
+    )
+    ask.add_argument(
+        "--approve",
+        choices=["ask", "always", "never"],
+        default="ask",
+        help="expensive experiments: ask on the terminal, or answer in advance (default: ask; "
+        "without a terminal that means never)",
+    )
+    ask.add_argument(
+        "--output",
+        type=Path,
+        default=Path("data/agent"),
+        help="folder for the results (default: data/agent)",
+    )
+    evaluate = actions.add_parser(
+        "evaluate",
+        help="score the agent on a set of questions",
+        description="Exit code 0: every expectation was met. 3: some were not.",
+    )
+    evaluate.add_argument(
+        "--questions",
+        type=Path,
+        default=Path("configs/agent/evaluation_v1.json"),
+        help="question set (default: configs/agent/evaluation_v1.json)",
+    )
+    evaluate.add_argument("--report", type=Path, help="also write the result here as Markdown")
+    for action in (ask, evaluate):
+        action.add_argument(
+            "--mode",
+            choices=[p.value for p in PolicyKind],
+            default=PolicyKind.DETERMINISTIC.value,
+            help="who makes the choices (default: deterministic)",
+        )
+        action.add_argument("--model", help="language model (default: LLM_MODEL)")
+        action.add_argument(
+            "--regression-dir",
+            type=Path,
+            default=Path("data/regression"),
+            help="results of `regression run` (default: data/regression)",
+        )
+
+
+def _add_dashboard_parser(
+    commands: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    dashboard = commands.add_parser(
+        "dashboard",
+        help="open the engineering dashboard in the browser",
+        description="Starts the Streamlit dashboard for this machine only. Run it in the project "
+        "folder. Stop it with Ctrl+C.",
+    )
+    dashboard.add_argument("--port", type=int, default=8501, help="port (default: 8501)")
+    dashboard.add_argument("--no-browser", action="store_true", help="do not open a browser window")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -716,6 +810,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_investigate_parser(commands)
     _add_minimize_parser(commands)
+    _add_agent_parser(commands)
+    _add_dashboard_parser(commands)
     _add_regression_parser(commands)
     for command, summary, description in (
         (
@@ -1901,6 +1997,94 @@ def _run_regression(args: argparse.Namespace) -> int:
     return EXIT_OK if report.accepted else EXIT_NOT_SATISFIED
 
 
+def _agent_policy(args: argparse.Namespace) -> AgentPolicy:
+    if args.mode == PolicyKind.DETERMINISTIC.value:
+        return DeterministicPolicy()
+    return LlmPolicy(OpenRouterModel(llm_settings(os.environ, model=args.model)))
+
+
+def _approver(answer: str) -> Callable[[ApprovalRequest], bool]:
+    """Return who approves expensive experiments. Without a terminal nobody does."""
+
+    def approve(request: ApprovalRequest) -> bool:
+        if answer != "ask":
+            return answer == "always"
+        text = (
+            f"approval needed: {request.call.tool.value}, {request.reason}. "
+            f"{request.remaining_simulations} simulations are left in the budget."
+        )
+        if not sys.stdin.isatty():
+            print(f"{text} Denied: there is no terminal to ask on (see --approve).")
+            return False
+        return input(f"{text} Run it? [y/N] ").strip().lower() in ("y", "yes")
+
+    return approve
+
+
+def _agent_ask(args: argparse.Namespace) -> int:
+    started = time.perf_counter()
+    now = datetime.now(UTC)
+    try:
+        if not (args.store / "public").is_dir():
+            raise ValueError(f"no experiment store at {args.store}")
+        config = agent_config(os.environ, max_simulations=args.budget)
+        policy = _agent_policy(args)
+        with HighwayEnvBackend() as backend:
+            simulators = HiddenStoreSimulators(args.store, backend)
+            toolbox = Toolbox(
+                args.store,
+                simulators,
+                config,
+                regression_dir=args.regression_dir,
+                created_at_utc=now,
+            )
+            workflow = InvestigationWorkflow(toolbox, policy, _approver(args.approve))
+            record = workflow.run(args.request, created_at_utc=now)
+        root = save_agent_investigation(args.output, record, toolbox, simulators)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    print(render_agent_report(record))
+    print(f"record        : {root / 'public' / AGENT_RECORD_FILE}")
+    print(f"wall time     : {time.perf_counter() - started:.2f} s")
+    return EXIT_OK
+
+
+def _agent_evaluate(args: argparse.Namespace) -> int:
+    now = datetime.now(UTC)
+    try:
+        questions = load_questions(args.questions)
+        base = agent_config({})  # the environment must not change what is measured
+        store = Path(questions.store)
+        if not (store / "public").is_dir():
+            raise ValueError(f"no experiment store at {store}")
+        policies = [_agent_policy(args) for _ in questions.questions]
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    with HighwayEnvBackend() as backend:
+        scores = [
+            evaluate_question(
+                question, policy, store, backend, base, args.regression_dir, created_at_utc=now
+            )
+            for question, policy in zip(questions.questions, policies, strict=True)
+        ]
+    command = (
+        f"uv run autotrace-ai agent evaluate --questions {args.questions.as_posix()} "
+        f"--mode {args.mode}"
+    )
+    policy_name = args.mode
+    usage = [s.record.usage for s in scores if s.record.usage is not None]
+    if usage:
+        policy_name += f" ({usage[0].model}, {sum(u.calls for u in usage)} calls)"
+    text = render_evaluation(questions.name, policy_name, scores, command=command)
+    if args.report is not None:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(text, encoding="utf-8", newline="\n")
+    print(text)
+    return EXIT_OK if all(score.passed for score in scores) else EXIT_NOT_SATISFIED
+
+
 def _dataset_name(args: argparse.Namespace) -> str | None:
     """Return the dataset a command refers to, or print an error and return ``None``."""
     if not args.store.is_dir():
@@ -2075,6 +2259,18 @@ def _strategy_benchmark(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _dashboard(args: argparse.Namespace) -> int:
+    app = Path(__file__).parent / "faults" / "dashboard_app.py"
+    command = [sys.executable, "-m", "streamlit", "run", str(app)]
+    command += [f"--server.port={args.port}", "--server.address=127.0.0.1"]
+    if args.no_browser:
+        command.append("--server.headless=true")
+    try:
+        return subprocess.run(command, check=False).returncode
+    except KeyboardInterrupt:
+        return EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line and return the exit code."""
     args = _build_parser().parse_args(argv)
@@ -2100,6 +2296,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _minimize(args)
     if args.command == "regression":
         return _export_case(args) if args.action == "export" else _run_regression(args)
+    if args.command == "agent":
+        return _agent_ask(args) if args.action == "ask" else _agent_evaluate(args)
+    if args.command == "dashboard":
+        return _dashboard(args)
     if args.command == "strategy-benchmark":
         return _strategy_benchmark(args)
     if args.command in _DIAGNOSIS_COMMANDS:

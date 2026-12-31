@@ -15,6 +15,6 @@ The safety oracle reads true kinematics and never a fault label. Modules:
 
 Every threshold is a project-specific research assumption; see
 ``docs/safety_metrics.md``. This package imports nothing from ``autotrace_ai.faults`` or
-``autotrace_ai.ground_truth.faults`` and no ML or LLM library; ``tests/test_boundary.py``
-checks both.
+``autotrace_ai.ground_truth.faults`` and no ML or LLM library;
+``tests/integration/test_boundary.py`` checks both.
 """

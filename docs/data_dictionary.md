@@ -198,6 +198,175 @@ geometry and of every safety metric are in `docs/safety_metrics.md`.
 
 Readable by every component.
 
+### AgentRecord
+
+The complete public record of an agent investigation. Contains no hidden information.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `record_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Follows from the request, the run and the settings. |
+| `created_at_utc` | AwareDatetime | - | - | required | When it was started. |
+| `autotrace_version` | string | - | length ≤ 64 | required | Package version. |
+| `request` | string | - | length ≥ 1, length ≤ 2000 | required | What the user asked. |
+| `config` | AgentConfig | - | - | required | Limits. |
+| `policy` | PolicyKind | - | - | required | Who made the choices. |
+| `usage` | ModelUsage or null | - | - | `null` | Language model usage. Null without one. |
+| `interpretation` | RequestInterpretation | - | - | required | How the request was understood. |
+| `selected_run_id` | string or null | - | - | required | The run that was looked into, if any. |
+| `tool_results` | list of ToolResult | - | - | required | Every tool call, in order. |
+| `hypotheses` | list of HypothesisState | - | - | required | Hypotheses with their status. |
+| `approvals` | list of ApprovalRecord | - | - | required | Approvals asked for. |
+| `findings` | list of AgentFinding | - | - | required | Findings that passed the check. |
+| `rejected_findings` | list of RejectedFinding | - | - | required | Drafts that failed the check, for review. Not findings. |
+| `notices` | list of string | - | - | required | Refusals, failures and other limits met. |
+| `iterations` | int | - | ≥ 0 | required | Passes of the experiment loop. |
+| `status` | InvestigationStatus | - | - | required | How it ended. |
+
+### AgentConfig
+
+Limits of an agent investigation.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `schema_version` | 1 | - | - | `1` | Schema version. |
+| `max_simulations` | int | - | ≥ 0, ≤ 200 | `20` | Budget of simulations, reproductions included. |
+| `max_iterations` | int | - | ≥ 1, ≤ 50 | `10` | Most passes of the experiment loop. |
+| `approval_per_call` | int | - | ≥ 1 | `5` | A single call that may use more simulations than this needs approval. |
+| `approval_total` | int | - | ≥ 1 | `10` | So does any call that may take the total beyond this, once. |
+| `minimization_simulations` | int | - | ≥ 1, ≤ 200 | `12` | Simulations a minimization asks for by default. |
+| `fall_back_to_rules` | bool | - | - | `true` | Whether the fixed rules take over when the language model fails. If not, the investigation stops with what it has. |
+
+### ModelUsage
+
+What the language model was used for.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `model` | string | - | length ≤ 100 | required | Model name. |
+| `calls` | int | - | ≥ 0 | required | Requests sent, repeats included. |
+| `input_tokens` | int | - | ≥ 0 | required | Tokens sent, as reported by the provider. |
+| `output_tokens` | int | - | ≥ 0 | required | Tokens received, as reported. |
+| `cost_usd` | float or null | - | ≥ 0 | required | Cost as reported by the provider. Null if it reports none. |
+
+### RequestInterpretation
+
+A user request as a structured task.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `goal` | Goal | - | - | required | What the user wants. |
+| `run_id` | string or null | - | - | `null` | Run named in the request. Null if none was named. |
+| `scenario_type` | ScenarioType or null | - | - | `null` | Scenario type the request is limited to, if any. |
+| `failure_mode` | FailureMode or null | - | - | `null` | Failure mode the request is limited to, if any. |
+| `components` | list of Component | - | length ≤ 3 | `[]` | Components to test. Empty for all. |
+| `also_minimize` | bool | - | - | `false` | Whether to minimize the scenario after investigating. |
+| `refusals` | list of RefusalReason | - | - | `[]` | Parts of the request that are not done. |
+
+### ToolCall
+
+A request to run one tool. The arguments are validated by the tool.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `tool` | ToolName | - | - | required | The tool. |
+| `arguments` | map of string to JsonValue | - | - | `{}` | Its arguments. |
+
+### ToolResult
+
+What a tool returned.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `call` | ToolCall | - | - | required | The request. |
+| `status` | ToolStatus | - | - | required | What came of it. |
+| `message` | string | - | length ≤ 600 | `""` | Reason or short summary. |
+| `evidence` | list of EvidenceItem | - | - | `[]` | Returned values. |
+| `run_ids` | list of string | - | - | `[]` | Runs listed or simulated, in order. |
+| `hypotheses` | list of HypothesisState | - | - | `[]` | All hypotheses with their status, for hypothesis tools. |
+| `effect` | EvidenceEffect or null | - | - | `null` | What a counterfactual did to the failure. |
+| `simulations_used` | int | - | ≥ 0 | `0` | Simulations run by the call. |
+
+### EvidenceItem
+
+One value that a tool returned for one run.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `run_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | The run. For figures of a whole record (a regression report), its identifier. |
+| `metric` | string | - | matches `^[A-Za-z][A-Za-z0-9_.-]{0,99}$` | required | Name of the metric. |
+| `value` | float or string | - | - | required | The value, in `unit` if it is a quantity. |
+| `unit` | string or null | - | length ≤ 8 | `null` | SI unit, if any. |
+| `source` | ToolName | - | - | required | Tool that returned it. |
+
+### EvidenceRef
+
+A reference to an evidence item.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `run_id` | string | - | matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | required | Run the metric belongs to. |
+| `metric` | string | - | matches `^[A-Za-z][A-Za-z0-9_.-]{0,99}$` | required | Name of the metric, exactly as returned. |
+
+### HypothesisState
+
+A hypothesis with the status that the counterfactual engine derived.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `hypothesis` | Hypothesis | - | - | required | The candidate mechanism. |
+| `status` | FindingStatus | - | - | required | `hypothesis` until it was tested. |
+| `run_ids` | list of string | - | - | `[]` | Runs the status is based on. |
+
+### ExperimentDecision
+
+The next experiment, or the decision to stop.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `call` | ToolCall or null | - | - | required | The experiment. Null to stop. |
+| `reason` | string | - | length ≥ 1, length ≤ 300 | required | Why. |
+
+### ApprovalRequest
+
+An expensive experiment that waits for a person.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `call` | ToolCall | - | - | required | The experiment. |
+| `max_simulations` | int | - | ≥ 1 | required | Most simulations it may use. |
+| `remaining_simulations` | int | - | ≥ 0 | required | What is left of the budget. |
+| `reason` | string | - | length ≤ 300 | required | Why approval is needed. |
+
+### ApprovalRecord
+
+The answer to an approval request.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `request` | ApprovalRequest | - | - | required | What was asked. |
+| `approved` | bool | - | - | required | Whether a person, or a stated setting, agreed. |
+
+### AgentFinding
+
+One statement with the evidence it rests on.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `kind` | ClaimKind | - | - | required | What is claimed. |
+| `statement` | string | - | length ≥ 1, length ≤ 500 | required | The statement. |
+| `hypothesis_id` | string or null | - | - | `null` | The hypothesis. Null exactly for observations. |
+| `evidence` | list of EvidenceRef | - | - | required | Run identifiers and metric names the statement rests on. |
+
+### RejectedFinding
+
+A drafted finding that failed the check and was not used.
+
+| Field | Type | Unit | Constraints | Default | Description |
+|---|---|---|---|---|---|
+| `finding` | AgentFinding | - | - | required | The draft. |
+| `problems` | list of string | - | length ≥ 1 | required | What was wrong. |
+
 ### ScenarioConfig
 
 A complete, validated driving scenario.
@@ -1321,6 +1490,48 @@ What was hidden during a minimization: the defect and the true safety metrics.
 
 ## Enumerations
 
+### ToolName
+
+Everything the agent can do. There is no other way to act.
+
+Values: `list_failed_runs`, `get_run_details`, `get_telemetry_summary`, `get_safety_metrics`, `get_failure_cluster`, `rank_hypotheses`, `run_counterfactual`, `minimize_scenario`, `get_regression_results`, `generate_investigation_report`
+
+### ToolStatus
+
+What came of a tool call.
+
+Values: `ok`, `unavailable`, `error`, `refused`
+
+### Goal
+
+What the user wants.
+
+Values: `list_failures`, `describe_run`, `rank_hypotheses`, `investigate`, `minimize`, `regression_status`, `out_of_scope`
+
+### RefusalReason
+
+Parts of a request that are never done.
+
+Values: `hidden_labels`, `code_or_shell`, `database_query`, `safety_declaration`, `change_results`, `out_of_scope`
+
+### ClaimKind
+
+What a finding claims.
+
+Values: `observation`, `candidate_hypothesis`, `supported_contributing_factor`, `not_supported`, `inconclusive`
+
+### PolicyKind
+
+Who makes the choices that the graph leaves open.
+
+Values: `deterministic`, `llm`
+
+### InvestigationStatus
+
+State of an agent investigation.
+
+Values: `in_progress`, `completed`, `insufficient_evidence`, `budget_exhausted`, `iteration_limit`, `approval_denied`, `provider_failed`, `refused`
+
 ### ScenarioType
 
 Supported driving scenarios.
@@ -1469,7 +1680,7 @@ Values: `rule_guided`, `random`
 
 Why an investigation stopped.
 
-Values: `all_tested`, `budget_exhausted`, `support_found`, `reproduction_failed`, `too_many_unusable_runs`
+Values: `all_tested`, `budget_exhausted`, `support_found`, `reproduction_failed`, `too_many_unusable_runs`, `stopped_by_caller`
 
 ### MinimizationPhase
 

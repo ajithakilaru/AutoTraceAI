@@ -51,7 +51,7 @@ jobs:
           done
       # The same digests are committed, so both operating systems must agree with them.
       - name: Compare with the committed reference runs
-        run: uv run --no-sync pytest tests/test_golden_runs.py
+        run: uv run --no-sync pytest tests/regression/test_golden_runs.py
       # Renders on a machine without a display.
       - name: Render demonstration
         run: >-

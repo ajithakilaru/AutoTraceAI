@@ -23,7 +23,7 @@ The controller receives one `VehicleObservation` per control step and nothing el
 
 It does not read true simulator state, the scenario's scripted events or any future
 information. The package `autotrace_ai.control` is on the blind side of the boundary,
-and `tests/test_boundary.py` fails if it imports ground truth. Ground truth is used
+and `tests/integration/test_boundary.py` fails if it imports ground truth. Ground truth is used
 only to evaluate the controller afterwards, as in the plots and integration tests below.
 
 From its own history the controller derives one more input: the lead's acceleration,
@@ -292,7 +292,7 @@ recorded telemetry. Grey shading marks AEB activity.
 uv run autotrace-ai simulate configs/scenarios/emergency_braking.json --plot docs/images/controllers/emergency_braking.png
 uv run autotrace-ai simulate configs/scenarios/cut_in.json --plot docs/images/controllers/cut_in.png
 uv run autotrace-ai simulate configs/scenarios/stop_and_go.json --plot docs/images/controllers/stop_and_go.png
-uv run pytest tests/test_control.py tests/test_control_scenarios.py
+uv run pytest tests/unit/test_control.py tests/integration/test_control_scenarios.py
 ```
 
 The AEB-disabled row is produced by

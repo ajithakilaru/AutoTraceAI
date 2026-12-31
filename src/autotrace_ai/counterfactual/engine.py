@@ -15,9 +15,12 @@ Order of work:
 
 Every returned run is checked for isolation before it is used as evidence. A request that
 was already simulated is answered from memory. The original run is never written to.
+
+:class:`InvestigationSession` holds the steps. :func:`investigate` drives it to the end; a
+caller that wants to decide after every run, such as the agent, uses the session itself.
 """
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -59,7 +62,7 @@ class InterventionIsolationError(RuntimeError):
     """A counterfactual run differs from the original in more than what was requested."""
 
 
-class _BudgetExhaustedError(Exception):
+class BudgetExhaustedError(Exception):
     """A new simulation is needed and the budget is used up."""
 
 
@@ -193,7 +196,7 @@ class _Ledger:
         """Run a request, or answer it from an identical earlier one.
 
         Raises:
-            _BudgetExhaustedError: If a new simulation is needed and the budget is used up.
+            BudgetExhaustedError: If a new simulation is needed and the budget is used up.
         """
         restored = intervention or Intervention()
         key = (scenario.scenario_hash(), restored)
@@ -202,7 +205,7 @@ class _Ledger:
         number = len(self.experiments)
         if run_id is None:
             if self.used >= self.budget:
-                raise _BudgetExhaustedError
+                raise BudgetExhaustedError
             run_id = f"{self.investigation_id}-r{number:02}"
             run = self.simulator.run(scenario, restored, run_id=run_id)
             check_isolation(scenario, self.original, run, run_id)
@@ -388,15 +391,10 @@ def _ambiguities(
     return notes
 
 
-def investigate(
-    scenario: ScenarioConfig,
-    original: ObservedRun,
-    simulator: CounterfactualSimulator,
-    config: InvestigationConfig,
-    *,
-    created_at_utc: datetime,
-) -> InvestigationOutcome:
-    """Investigate one failed run.
+class InvestigationSession:
+    """One investigation, advanced one simulation at a time.
+
+    Every run is made, checked and judged here, whoever chooses the order.
 
     Args:
         scenario: The public scenario of the original run.
@@ -407,137 +405,256 @@ def investigate(
 
     Raises:
         NotAFailureError: If the original run did not fail.
+    """
+
+    def __init__(
+        self,
+        scenario: ScenarioConfig,
+        original: ObservedRun,
+        simulator: CounterfactualSimulator,
+        config: InvestigationConfig,
+        *,
+        created_at_utc: datetime,
+    ) -> None:
+        if original.result is None or original.verdict is not Verdict.FAIL:
+            raise NotAFailureError(
+                f"only failed runs can be investigated; the verdict is {original.verdict.value}"
+            )
+        result = original.result
+        if result.metadata.scenario_hash != scenario.scenario_hash():
+            raise ValueError("the scenario is not the one of the original run")
+        self.config = config
+        self.original = summarise(result.metadata.run_id, original)
+        self.hypotheses = list(
+            generate_hypotheses(
+                result,
+                scenario.simulation.control_period_s,
+                scenario_difficulty=config.test_scenario_difficulty,
+            )
+        )
+        self.evidence: list[Evidence] = []
+        self.reproduced: bool | None = None
+        self._scenario = scenario
+        self._skipped: list[str] = []
+        self._pairs_added = False
+        self._ledger = _Ledger(
+            investigation_id=investigation_id(self.original, config),
+            original_id=self.original.run_id,
+            original=result,
+            simulator=simulator,
+            budget=config.max_simulations,
+            created_at_utc=created_at_utc,
+        )
+
+    @property
+    def simulations_used(self) -> int:
+        """Simulations requested so far."""
+        return self._ledger.used
+
+    @property
+    def too_many_unusable_runs(self) -> bool:
+        """Whether so many runs could not be judged that testing should stop."""
+        return self._ledger.unusable >= self.config.max_unusable_runs
+
+    def reproduce(self) -> bool:
+        """Run the original scenario unchanged, once, and return whether it repeated.
+
+        Raises:
+            InterventionIsolationError: If the run is not the requested one.
+        """
+        if self.reproduced is None:
+            experiment, run = self._ledger.execute(self._scenario, ExperimentPurpose.REPRODUCTION)
+            assert experiment.counterfactual_run_id is not None
+            again = summarise(experiment.counterfactual_run_id, run)
+            self.reproduced = (
+                again.model_copy(update={"run_id": self.original.run_id}) == self.original
+            )
+        return self.reproduced
+
+    def pending(self) -> list[Hypothesis]:
+        """Return the hypotheses without a repair run.
+
+        Pairs join them once every other hypothesis was tested, if they are asked for and
+        worth testing.
+        """
+        untested = self._untested()
+        if not untested and self.config.test_pairs and not self._pairs_added:
+            self._pairs_added = True
+            if _needs_pairs(self.hypotheses, self.evidence):
+                untested = list(pair_hypotheses(tuple(self.hypotheses), len(self.hypotheses) + 1))
+                self.hypotheses.extend(untested)
+        return untested
+
+    def _untested(self) -> list[Hypothesis]:
+        tested = {
+            e.hypothesis_id
+            for e in self.evidence
+            if e.purpose is ExperimentPurpose.COMPONENT_REPAIR
+        }
+        return [h for h in self.hypotheses if h.hypothesis_id not in tested]
+
+    def test(self, hypothesis: Hypothesis) -> Evidence:
+        """Run the repair that tests a pending hypothesis and return the evidence.
+
+        Raises:
+            ValueError: If the failure was not reproduced or the hypothesis is not pending.
+            BudgetExhaustedError: If a new simulation is needed and the budget is used up.
+            InterventionIsolationError: If the run differs in more than the repair.
+        """
+        if not self.reproduced:
+            raise ValueError("nothing is tested before the original failure was reproduced")
+        if hypothesis not in self._untested():
+            raise ValueError(f"{hypothesis.hypothesis_id} is not an untested hypothesis")
+        experiment, run = self._ledger.execute(
+            self._scenario,
+            ExperimentPurpose.COMPONENT_REPAIR,
+            hypothesis_id=hypothesis.hypothesis_id,
+            intervention=hypothesis.test_intervention(),
+        )
+        self.evidence.append(_evidence(experiment, self.original, self._ledger.original, run))
+        return self.evidence[-1]
+
+    def change_environment(self, change: EnvironmentChange) -> None:
+        """Run an easier scenario as context; a change that does not fit is noted instead.
+
+        Raises:
+            BudgetExhaustedError: If a new simulation is needed and the budget is used up.
+        """
+        context = next(
+            (h for h in self.hypotheses if h.kind is HypothesisKind.SCENARIO_DIFFICULTY),
+            self.hypotheses[0],
+        )
+        try:
+            easier = changed_scenario(self._scenario, change)
+        except ValueError as exc:
+            reason = str(exc).splitlines()[0]
+            self._skipped.append(f"{change.kind.value} does not fit this scenario: {reason}.")
+            return
+        experiment, run = self._ledger.execute(
+            easier,
+            ExperimentPurpose.ENVIRONMENT_CHANGE,
+            hypothesis_id=context.hypothesis_id,
+            change=change,
+        )
+        self.evidence.append(_evidence(experiment, self.original, self._ledger.original, run))
+
+    def findings(self) -> list[Finding]:
+        """Return the status of every hypothesis that follows from the evidence so far."""
+        return [
+            _finding(h, self.hypotheses, self.evidence, self.original.run_id)
+            for h in self.hypotheses
+        ]
+
+    def outcome(self, termination: InvestigationTermination) -> InvestigationOutcome:
+        """Return the validated record of everything done so far.
+
+        Raises:
+            ValueError: If the reproduction was not run yet.
+        """
+        if self.reproduced is None:
+            raise ValueError("an investigation starts with the reproduction")
+        ledger, original_id = self._ledger, self.original.run_id
+        findings = self.findings()
+        conclusion = conclusion_of(self.hypotheses, findings)
+        ambiguities = (
+            _ambiguities(self.hypotheses, findings, self.evidence, conclusion, self.config)
+            + self._skipped
+        )
+        if not self.reproduced:
+            ambiguities.insert(0, "The original failure did not repeat bit for bit.")
+        investigation = InvestigationResult(
+            investigation_id=ledger.investigation_id,
+            created_at_utc=ledger.created_at_utc,
+            config=self.config,
+            original=self.original,
+            reproduced=self.reproduced,
+            hypotheses=tuple(self.hypotheses),
+            experiments=tuple(ledger.experiments),
+            evidence=tuple(self.evidence),
+            findings=tuple(findings),
+            lineage=tuple(
+                RunLink(
+                    parent_run_id=original_id,
+                    child_run_id=e.counterfactual_run_id,
+                    experiment_id=e.experiment_id,
+                    relation=e.purpose,
+                )
+                for e in ledger.experiments
+                if e.counterfactual_run_id is not None and not e.reused_run
+            ),
+            simulations_used=ledger.used,
+            termination=termination,
+            conclusion=conclusion,
+            ambiguities=tuple(ambiguities),
+        )
+        return InvestigationOutcome(investigation, dict(ledger.runs), dict(ledger.scenarios))
+
+
+def investigate(
+    scenario: ScenarioConfig,
+    original: ObservedRun,
+    simulator: CounterfactualSimulator,
+    config: InvestigationConfig,
+    *,
+    created_at_utc: datetime,
+    only: Collection[str] | None = None,
+) -> InvestigationOutcome:
+    """Investigate one failed run.
+
+    Args:
+        scenario: The public scenario of the original run.
+        original: What is publicly known about the original run.
+        simulator: Runs counterfactuals of the original run.
+        config: Strategy, budget and options.
+        created_at_utc: Start of the investigation, recorded in the result.
+        only: Identifiers of the hypotheses to test. The others stay untested, and so
+            inconclusive. All are tested if ``None``.
+
+    Raises:
+        NotAFailureError: If the original run did not fail.
         InterventionIsolationError: If a run differs from the original in more than
             what was requested.
+        ValueError: If ``only`` names an unknown hypothesis.
     """
-    if original.result is None or original.verdict is not Verdict.FAIL:
-        raise NotAFailureError(
-            f"only failed runs can be investigated; the verdict is {original.verdict.value}"
-        )
-    result = original.result
-    if result.metadata.scenario_hash != scenario.scenario_hash():
-        raise ValueError("the scenario is not the one of the original run")
-    original_id = result.metadata.run_id
-    summary = summarise(original_id, original)
-    ledger = _Ledger(
-        investigation_id=investigation_id(summary, config),
-        original_id=original_id,
-        original=result,
-        simulator=simulator,
-        budget=config.max_simulations,
-        created_at_utc=created_at_utc,
+    session = InvestigationSession(
+        scenario, original, simulator, config, created_at_utc=created_at_utc
     )
-    repeated_experiment, repeated = ledger.execute(scenario, ExperimentPurpose.REPRODUCTION)
-    assert repeated_experiment.counterfactual_run_id is not None
-    again = summarise(repeated_experiment.counterfactual_run_id, repeated)
-    reproduced = again.model_copy(update={"run_id": original_id}) == summary
-
-    hypotheses = list(
-        generate_hypotheses(
-            result,
-            scenario.simulation.control_period_s,
-            scenario_difficulty=config.test_scenario_difficulty,
-        )
+    if only is not None and (unknown := set(only) - {h.hypothesis_id for h in session.hypotheses}):
+        raise ValueError(f"unknown hypotheses: {', '.join(sorted(unknown))}")
+    termination = (
+        _run_tests(session, only)
+        if session.reproduce()
+        else InvestigationTermination.REPRODUCTION_FAILED
     )
-    evidence: list[Evidence] = []
-    skipped: list[str] = []
-    if reproduced:
-        termination = _run_tests(ledger, scenario, summary, config, hypotheses, evidence, skipped)
-    else:
-        termination = InvestigationTermination.REPRODUCTION_FAILED
-
-    findings = [_finding(h, hypotheses, evidence, original_id) for h in hypotheses]
-    conclusion = conclusion_of(hypotheses, findings)
-    ambiguities = _ambiguities(hypotheses, findings, evidence, conclusion, config) + skipped
-    if not reproduced:
-        ambiguities.insert(0, "The original failure did not repeat bit for bit.")
-    investigation = InvestigationResult(
-        investigation_id=ledger.investigation_id,
-        created_at_utc=created_at_utc,
-        config=config,
-        original=summary,
-        reproduced=reproduced,
-        hypotheses=tuple(hypotheses),
-        experiments=tuple(ledger.experiments),
-        evidence=tuple(evidence),
-        findings=tuple(findings),
-        lineage=tuple(
-            RunLink(
-                parent_run_id=original_id,
-                child_run_id=e.counterfactual_run_id,
-                experiment_id=e.experiment_id,
-                relation=e.purpose,
-            )
-            for e in ledger.experiments
-            if e.counterfactual_run_id is not None and not e.reused_run
-        ),
-        simulations_used=ledger.used,
-        termination=termination,
-        conclusion=conclusion,
-        ambiguities=tuple(ambiguities),
-    )
-    return InvestigationOutcome(investigation, dict(ledger.runs), dict(ledger.scenarios))
+    return session.outcome(termination)
 
 
 def _run_tests(
-    ledger: _Ledger,
-    scenario: ScenarioConfig,
-    original: RunSummary,
-    config: InvestigationConfig,
-    hypotheses: list[Hypothesis],
-    evidence: list[Evidence],
-    skipped: list[str],
+    session: InvestigationSession, only: Collection[str] | None = None
 ) -> InvestigationTermination:
-    """Test hypotheses until a termination condition holds. Appends to the three lists."""
+    """Test hypotheses until a termination condition holds."""
+    config = session.config
     strategy = make_strategy(config)
-    pending = list(hypotheses)
-    pairs_added = False
     try:
-        while True:
-            if not pending and config.test_pairs and not pairs_added:
-                pairs_added = True
-                if _needs_pairs(hypotheses, evidence):
-                    pending = list(pair_hypotheses(tuple(hypotheses), len(hypotheses) + 1))
-                    hypotheses.extend(pending)
-            if not pending:
-                break
+        while pending := session.pending():
+            if only is not None:
+                pending = [h for h in pending if h.hypothesis_id in only]
+                if not pending:
+                    return InvestigationTermination.STOPPED_BY_CALLER
             hypothesis = strategy.choose(pending)
-            experiment, run = ledger.execute(
-                scenario,
-                ExperimentPurpose.COMPONENT_REPAIR,
-                hypothesis_id=hypothesis.hypothesis_id,
-                intervention=hypothesis.test_intervention(),
-            )
-            pending.remove(hypothesis)
-            evidence.append(_evidence(experiment, original, ledger.original, run))
-            if ledger.unusable >= config.max_unusable_runs:
+            evidence = session.test(hypothesis)
+            if session.too_many_unusable_runs:
                 return InvestigationTermination.TOO_MANY_UNUSABLE_RUNS
             if (
                 config.stop_at_first_support
                 and hypothesis.components
-                and evidence[-1].effect is EvidenceEffect.FAILURE_REMOVED
+                and evidence.effect is EvidenceEffect.FAILURE_REMOVED
             ):
                 return InvestigationTermination.SUPPORT_FOUND
         for change in config.environment_changes:
-            context = next(
-                (h for h in hypotheses if h.kind is HypothesisKind.SCENARIO_DIFFICULTY),
-                hypotheses[0],
-            )
-            try:
-                easier = changed_scenario(scenario, change)
-            except ValueError as exc:
-                reason = str(exc).splitlines()[0]
-                skipped.append(f"{change.kind.value} does not fit this scenario: {reason}.")
-                continue
-            experiment, run = ledger.execute(
-                easier,
-                ExperimentPurpose.ENVIRONMENT_CHANGE,
-                hypothesis_id=context.hypothesis_id,
-                change=change,
-            )
-            evidence.append(_evidence(experiment, original, ledger.original, run))
-            if ledger.unusable >= config.max_unusable_runs:
+            session.change_environment(change)
+            if session.too_many_unusable_runs:
                 return InvestigationTermination.TOO_MANY_UNUSABLE_RUNS
-    except _BudgetExhaustedError:
+    except BudgetExhaustedError:
         return InvestigationTermination.BUDGET_EXHAUSTED
     return InvestigationTermination.ALL_TESTED

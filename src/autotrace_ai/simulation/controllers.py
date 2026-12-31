@@ -5,7 +5,7 @@ This module holds a trivial open-loop controller used to check kinematics agains
 closed-form values and to provoke collisions. It is simulation-only.
 
 It sees only the observation it is given: this module must not import ground
-truth (``tests/test_boundary.py`` checks this).
+truth (``tests/integration/test_boundary.py`` checks this).
 """
 
 from autotrace_ai.schemas.scenario import ControllerConfig

@@ -15,7 +15,7 @@ Three kinds of hidden data live here:
 
 Blind components (``schemas``, ``scenarios``, ``interfaces.blind``, ``control``,
 ``diagnosis``, ``counterfactual``, ``minimization``, ``regression``, ``agents``,
-``dashboard``) must not import this package. ``tests/test_boundary.py`` enforces that,
+``dashboard``) must not import this package. ``tests/integration/test_boundary.py`` enforces that,
 and lists which modules may read fault labels at all.
 """
 

@@ -13,5 +13,5 @@ simulation, not models of real component failures.
   labels, and the observed comparison of a pair.
 
 This package reads hidden fault configurations. Blind components must not import it;
-``tests/test_boundary.py`` enforces that. See ``docs/faults.md``.
+``tests/integration/test_boundary.py`` enforces that. See ``docs/faults.md``.
 """

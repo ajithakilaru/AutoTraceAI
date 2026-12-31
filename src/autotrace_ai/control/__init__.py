@@ -15,6 +15,6 @@ Modules:
 
 The controller sees only the :class:`~autotrace_ai.schemas.VehicleObservation` it is
 given. It never reads true simulator state or the scenario's scripted events, and this
-package must not import ground truth (``tests/test_boundary.py`` checks this).
+package must not import ground truth (``tests/integration/test_boundary.py`` checks this).
 Equations and parameters: ``docs/controllers.md``.
 """

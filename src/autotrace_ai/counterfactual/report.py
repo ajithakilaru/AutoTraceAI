@@ -40,6 +40,7 @@ _TERMINATIONS: Final = {
     InvestigationTermination.SUPPORT_FOUND: "a repair removed the failure",
     InvestigationTermination.REPRODUCTION_FAILED: "the original failure was not reproduced",
     InvestigationTermination.TOO_MANY_UNUSABLE_RUNS: "too many runs could not be judged",
+    InvestigationTermination.STOPPED_BY_CALLER: "it was stopped with tests left",
 }
 
 

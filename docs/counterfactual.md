@@ -43,7 +43,7 @@ uv run autotrace-ai investigate --store data/store --run <run id>
 | Injected faults, or whether there are any | no | yes |
 | True distances, speeds and safety metrics | no | yes, for the operator afterwards |
 
-The engine is typed against the protocol `CounterfactualSimulator`. `tests/test_boundary.py`
+The engine is typed against the protocol `CounterfactualSimulator`. `tests/integration/test_boundary.py`
 checks that it imports no ground truth, and a test shows that two hidden setups with the
 same public behaviour give the same result.
 

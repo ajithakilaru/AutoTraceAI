@@ -7,7 +7,7 @@ oracle's evaluations, which contain true distances and speeds, for the operator 
 after the investigation. The engine is typed against the protocol and never sees them.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
@@ -17,6 +17,7 @@ from autotrace_ai.counterfactual.report import experiment_label, render_report
 from autotrace_ai.faults.composite import CompositeFaultInjector
 from autotrace_ai.ground_truth.evaluation import SafetyEvaluation
 from autotrace_ai.ground_truth.investigation import HiddenSetup, InvestigationGroundTruth
+from autotrace_ai.ground_truth.reference import WorldState
 from autotrace_ai.interfaces.execution import SimulationBackend
 from autotrace_ai.safety.evaluator import SafetyEvaluator, evaluate_run
 from autotrace_ai.safety.report import markdown_table
@@ -53,9 +54,20 @@ class HiddenRunSimulator:
     """Runs counterfactuals of one hidden setup and returns public records.
 
     Each run gets a fresh controller, sensor and injector, so nothing carries over.
+
+    Args:
+        setup: The hidden setup.
+        backend: Simulator adapter, owned and closed by the caller.
+        on_state: Called with every true state, for the operator's view of a run.
     """
 
-    def __init__(self, setup: HiddenSetup, backend: SimulationBackend) -> None:
+    def __init__(
+        self,
+        setup: HiddenSetup,
+        backend: SimulationBackend,
+        on_state: Callable[[WorldState], None] | None = None,
+    ) -> None:
+        self._on_state = on_state
         self._setup = setup
         self._backend = backend
         self._evaluations: dict[str, SafetyEvaluation] = {}
@@ -90,6 +102,7 @@ class HiddenRunSimulator:
                 observation_processor,
                 run_id=run_id,
                 fault_injector=injector,
+                on_state=self._on_state,
             )
         except (ScenarioFeasibilityError, SimulationError) as exc:
             kind = "not feasible" if isinstance(exc, ScenarioFeasibilityError) else "failed"
@@ -180,6 +193,7 @@ def run_investigation(
     *,
     original: tuple[ObservedRun, SafetyEvaluation] | None = None,
     created_at_utc: datetime | None = None,
+    only: Collection[str] | None = None,
 ) -> tuple[InvestigationOutcome, ObservedRun, InvestigationGroundTruth]:
     """Investigate a hidden setup and return the outcome, the original and the hidden record.
 
@@ -189,6 +203,7 @@ def run_investigation(
         config: Settings of the investigation.
         original: A stored original run with its evaluation; simulated now if ``None``.
         created_at_utc: Start of the investigation; now if ``None``.
+        only: Hypotheses to test; all if ``None``.
 
     Raises:
         NotAFailureError: If the original run did not fail.
@@ -201,6 +216,7 @@ def run_investigation(
         simulator,
         config,
         created_at_utc=created_at_utc or datetime.now(UTC),
+        only=only,
     )
     hidden = InvestigationGroundTruth(
         investigation_id=outcome.result.investigation_id,
