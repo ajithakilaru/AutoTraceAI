@@ -91,6 +91,7 @@ NOT_A_QUANTITY = {
     ("DiagnosisModel", "weights"),
     ("DiagnosisModel", "intercepts"),
     ("DiagnosisModel", "regularisation"),
+    ("ModelUsage", "cost_usd"),
 }
 
 
@@ -128,7 +129,11 @@ def test_importing_public_code_does_not_load_ground_truth() -> None:
         "autotrace_ai.ml.clustering, autotrace_ai.diagnosis.ranking, "
         "autotrace_ai.counterfactual.engine, autotrace_ai.counterfactual.report, "
         "autotrace_ai.minimization.engine, autotrace_ai.minimization.report, "
-        "autotrace_ai.regression.runner, autotrace_ai.regression.report; "
+        "autotrace_ai.regression.runner, autotrace_ai.regression.report, "
+        "autotrace_ai.agents.graph, autotrace_ai.agents.llm_policy, "
+        "autotrace_ai.agents.evaluation, autotrace_ai.agents.report, "
+        "autotrace_ai.dashboard.ui, autotrace_ai.dashboard.charts, "
+        "autotrace_ai.dashboard.scenarios, autotrace_ai.dashboard.markdown; "
         "sys.exit(any(m.startswith(('autotrace_ai.ground_truth', 'autotrace_ai.faults')) "
         "for m in sys.modules))"
     )
@@ -259,6 +264,42 @@ def test_the_investigation_engine_reaches_no_ground_truth_indirectly() -> None:
     for path in _python_files("counterfactual"):
         for module, _ in _imported_modules(path):
             assert not module.startswith(INDIRECT_GROUND_TRUTH), f"{path} imports {module}"
+
+
+def test_the_agent_reaches_no_ground_truth_indirectly() -> None:
+    for path in _python_files("agents"):
+        for module, _ in _imported_modules(path):
+            assert not module.startswith(INDIRECT_GROUND_TRUTH), f"{path} imports {module}"
+
+
+def test_the_dashboard_reaches_no_ground_truth_indirectly() -> None:
+    execution = ("autotrace_ai.benchmarks", "autotrace_ai.training", "autotrace_ai.simulation")
+    for path in _python_files("dashboard"):
+        for module, _ in _imported_modules(path):
+            assert not module.startswith(INDIRECT_GROUND_TRUTH + execution), (
+                f"{path} imports {module}"
+            )
+        text = path.read_text(encoding="utf-8")
+        for word in ("private_dir", "private_catalog", "private_telemetry"):
+            assert word not in text, f"{path} mentions {word}"
+
+
+# The agent must not be able to run code, commands or free queries, whatever a model answers.
+ESCAPE_MODULES = ("subprocess", "os", "shutil", "importlib", "runpy", "ctypes", "duckdb", "pickle")
+ESCAPE_NAMES = {"eval", "exec", "compile", "__import__", "open", "query_telemetry", "connection"}
+
+
+def test_the_agent_has_no_code_shell_or_query_access() -> None:
+    for path in _python_files("agents"):
+        for module, _ in _imported_modules(path):
+            assert module.split(".")[0] not in ESCAPE_MODULES, f"{path} imports {module}"
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            name = node.id if isinstance(node, ast.Name) else None
+            name = node.attr if isinstance(node, ast.Attribute) else name
+            # re.compile is a regular expression, not code.
+            if name == "compile" and isinstance(node, ast.Attribute):
+                continue
+            assert name not in ESCAPE_NAMES, f"{path} uses {name}"
 
 
 def test_every_ml_module_except_assisted_is_checked_as_blind() -> None:

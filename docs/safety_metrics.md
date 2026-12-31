@@ -375,18 +375,18 @@ Failure with an injected fault, FAIL (`uv run autotrace-ai evaluate configs/scen
 
 ## Tests
 
-Every metric has an analytically verifiable test in `tests/test_safety_metrics.py`,
-`tests/test_safety_geometry.py` and `tests/test_safety_requirements.py`. These tests
+Every metric has an analytically verifiable test in `tests/unit/test_safety_metrics.py`,
+`tests/unit/test_safety_geometry.py` and `tests/unit/test_safety_requirements.py`. These tests
 build hand-written series, for example a constant closing speed, so that clearance, TTC
 and exposure time follow by hand.
 
 Further tests cover:
 
-- **Invalid data** (`tests/test_safety_validity.py`): missing values, short traces, zero
+- **Invalid data** (`tests/integration/test_safety_validity.py`): missing values, short traces, zero
   and negative time steps, irregular sampling and invalid simulation results. Each
   makes the run INVALID or the requirement UNDETERMINED, never PASS.
-- **Recording** (`tests/test_telemetry_recording.py`).
-- **Closed-loop runs** (`tests/test_safety_integration.py`), checked against the values
+- **Recording** (`tests/integration/test_telemetry_recording.py`).
+- **Closed-loop runs** (`tests/integration/test_safety_integration.py`), checked against the values
   above.
 
 ## Limitations

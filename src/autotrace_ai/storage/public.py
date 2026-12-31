@@ -7,7 +7,7 @@ dataset manifests and partitions, and the investigations and counterfactual
 experiments that later phases will record.
 
 Nothing here comes from or reveals the fault configuration: this module imports no
-ground truth, and ``tests/test_boundary.py`` checks that. The verdict and the failure
+ground truth, and ``tests/integration/test_boundary.py`` checks that. The verdict and the failure
 signature are derived from true kinematics by the safety oracle, but say only whether
 and how a run failed, which is what the blind side is meant to learn.
 """
@@ -411,6 +411,35 @@ class PublicStore:
         """Return every recorded run identifier, sorted."""
         return [row[0] for row in self._all("SELECT run_id FROM runs ORDER BY run_id")]
 
+    def run_index(self) -> list[dict[str, Any]]:
+        """Return one row per run with its outcome, newest first, for browsing.
+
+        The failure columns are ``None`` for a run that did not fail.
+        """
+        names = (
+            "run_id",
+            "scenario_type",
+            "verdict",
+            "failure_mode",
+            "first_violation_time_s",
+            "violated_requirement_ids",
+            "termination_reason",
+            "collision_time_s",
+            "seed",
+            "scenario_hash",
+            "simulator_name",
+            "simulator_version",
+            "autotrace_version",
+            "created_at_utc",
+        )
+        failure = {"failure_mode", "first_violation_time_s", "violated_requirement_ids"}
+        columns = ", ".join(f"{'f' if n in failure else 'r'}.{n}" for n in names)
+        rows = self._all(
+            f"SELECT {columns} FROM runs r LEFT JOIN failure_signatures f USING (run_id) "
+            "ORDER BY r.created_at_utc DESC, r.run_id"
+        )
+        return [dict(zip(names, row, strict=True)) for row in rows]
+
     def run_row(self, run_id: str) -> dict[str, Any]:
         """Return the catalog row of a run as a dictionary.
 
@@ -454,6 +483,25 @@ class PublicStore:
         """Return the failure signature of a run, or ``None`` if it did not fail."""
         row = self._one("SELECT signature_json FROM failure_signatures WHERE run_id = ?", [run_id])
         return None if row is None else FailureSignature.model_validate_json(row[0])
+
+    def failed_runs(
+        self, *, scenario_type: str | None = None, failure_mode: str | None = None
+    ) -> list[FailureSignature]:
+        """Return the failure signatures of failed runs, optionally of one kind, by run."""
+        sql = (
+            "SELECT signature_json FROM failure_signatures JOIN runs USING (run_id) "
+            "WHERE (? IS NULL OR scenario_type = ?) AND (? IS NULL OR failure_mode = ?) "
+            "ORDER BY run_id"
+        )
+        rows = self._all(sql, [scenario_type, scenario_type, failure_mode, failure_mode])
+        return [FailureSignature.model_validate_json(row[0]) for row in rows]
+
+    def datasets_of(self, run_id: str) -> list[str]:
+        """Return the names of the datasets that hold a run, sorted."""
+        rows = self._all(
+            "SELECT dataset FROM dataset_runs WHERE run_id = ? ORDER BY dataset", [run_id]
+        )
+        return [row[0] for row in rows]
 
     def telemetry_files(self, run_ids: Sequence[str] | None = None) -> list[Path]:
         """Return the telemetry files of the given runs (all runs if ``None``), sorted by run."""

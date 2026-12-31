@@ -66,7 +66,7 @@ operating systems. Parquet files are zstd-compressed and written atomically: fir
 temporary name, then renamed into place.
 
 Blind code may import `storage.public` and its helper modules (`catalog`, `columns`,
-`layout`, `parquet`). `tests/test_boundary.py` checks that none of them imports ground
+`layout`, `parquet`). `tests/integration/test_boundary.py` checks that none of them imports ground
 truth, and that importing `storage.public` loads no ground-truth module. Only the
 execution layer (`storage.private`, `datasets`, `cli.py`) may import fault labels.
 

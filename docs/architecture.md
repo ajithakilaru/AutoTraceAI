@@ -75,8 +75,8 @@ from the ego's own measurements.
 | `minimization` | Blind reduction of a failing scenario by delta debugging: rules and dependencies, failure predicate, search, optional rounding and report. Uses the same protocol as `counterfactual`. | 10 (done) |
 | `systems` | Versions of the observation processing and controller, three with an intentional synthetic defect. | 11 (done) |
 | `regression` | Blind: case definitions, suite runner, classification and report. Reaches the simulator only through `interfaces.blind.SystemRunner`; `faults.regression` implements and stores it. | 11 (done) |
-| `agents` | LangGraph workflow and typed tools; deterministic fallback policy; reports. | 12 |
-| `dashboard` | Streamlit and Plotly views over stored results. | 13 |
+| `agents` | LangGraph workflow, typed tools, fixed-rule and language model policies, claim check, report and evaluation ([agent.md](agent.md)). Blind: reaches the simulator only through `interfaces.blind.StoredRunSimulators`, which `faults.agent` implements. | 12 (done) |
+| `dashboard` | Streamlit pages and Plotly figures ([dashboard.md](dashboard.md)), the job runner and cached reading of stored results. Blind: starts experiments only through the `Workbench` protocol in `dashboard.services`, which `faults.dashboard` implements. The page with hidden labels is `benchmarks.evaluation_page`. | 13 (done) |
 
 ## Interfaces
 
@@ -267,9 +267,10 @@ sizes are in [datasets.md](datasets.md).
   `data_dictionary`. `safety` and `telemetry` read true kinematics from
   `ground_truth.reference`, `.telemetry` and `.evaluation` but are not on the list, and
   import no ML or LLM library.
-- `agents` calls other subpackages through typed tool functions only.
+- `agents` calls the engines through its typed tools only. It imports no module that could run
+  code, a command or a free query; the boundary test checks this.
 
-`tests/test_boundary.py` enforces the fourth and fifth rules in three ways:
+`tests/integration/test_boundary.py` enforces the fourth and fifth rules in three ways:
 
 - it parses the imports of every file in the blind packages;
 - it checks in a fresh interpreter that importing the public packages loads neither

@@ -13,7 +13,7 @@ Current phase and status: see `docs/roadmap.md`. Read it before starting work.
 ```bash
 uv sync                    # install locked dependencies
 uv sync --extra cpu        # also install optional PyTorch; without it the autoencoder tests skip
-uv run pytest              # tests
+uv run pytest              # tests; add tests/unit, tests/integration or tests/regression for a part
 uv run ruff check .        # lint
 uv run ruff format .       # format (use --check to verify only)
 uv run mypy                # strict type check of src and tests
@@ -35,6 +35,10 @@ uv run autotrace-ai investigate --store data/store --run <id>   # investigate a 
 uv run python examples/counterfactual_demo.py docs/counterfactual_demo.md   # regenerate the demonstration (a test compares it)
 uv run autotrace-ai minimize configs/scenarios/stop_and_go_traffic.json --fault configs/faults/distance_observation_bias.json   # shrink a failing scenario into data/minimizations
 uv run autotrace-ai regression run   # corrected version against regression/cases; exit code 3 = not satisfied
+uv run autotrace-ai agent ask "Investigate run <id>" --store datasets/sample   # LangGraph agent, fixed rules; --mode llm needs .env (uv run --env-file .env)
+uv run autotrace-ai dashboard   # Streamlit dashboard on 127.0.0.1:8501; --port, --no-browser
+uv run autotrace-ai agent evaluate   # benchmarks/agent_results.md; run `regression run` first
+uv run python examples/agent_demo.py docs/agent_demo.md   # regenerate the demonstration (a test compares it)
 uv run pytest --cov   # tests with coverage, as in CI
 uv run python examples/minimization_demo.py docs/minimization_demo.md   # regenerate the demonstration (a test compares it)
 uv run autotrace-ai train-diagnosis --dataset large_v1   # reads development labels only
@@ -99,6 +103,18 @@ never hard-code path separators.
   (`docs/regression.md`); `src/autotrace_ai/faults/regression.py` is its execution side.
   Definitions live in `regression/cases/`. Never edit one by hand or relax a requirement to
   make a version pass; export it again and say why.
+- `src/autotrace_ai/agents/`: the blind LangGraph agent (`docs/agent.md`);
+  `src/autotrace_ai/faults/agent.py` is its execution side. Every act goes through
+  `agents/tools.py`, which enforces budget and approval itself. The claim check lives in
+  `schemas/agent.py`; never loosen it to make a model's finding pass. Do not tune the keyword
+  rules on `configs/agent/evaluation_paraphrases_v1.json`. Tests must not call a paid service;
+  `tests/integration/test_agent_live.py` needs `AUTOTRACE_LIVE_LLM_TESTS=1`.
+- `src/autotrace_ai/dashboard/`: the blind Streamlit pages (`docs/dashboard.md`). They reach the
+  engines only through the `Workbench` protocol in `dashboard/services.py`;
+  `src/autotrace_ai/faults/dashboard.py` is its execution side and `faults/dashboard_app.py` the
+  entry point. Put no safety or diagnosis logic in a page. Start every experiment with
+  `ui.launch`, which prevents duplicates and enforces approval. Hidden labels belong on
+  `benchmarks/evaluation_page.py` only.
 - `src/autotrace_ai/benchmarks/`: offline scoring against hidden fault labels. Its results
   derive from labels, so they are stored in the ground-truth half only. The strategy
   benchmark (ADR-047) keeps its hidden evidence in `data/strategy_benchmark`. Never tune a
@@ -108,7 +124,10 @@ never hard-code path separators.
   sets (`configs/safety/`) and dataset recipes (`configs/datasets/`), all JSON. Every
   scenario file in `configs/scenarios` and every recipe in `configs/datasets` embeds
   `configs/controllers/v1_clean.json`; tests check they agree.
-- `tests/`: pytest suite.
+- `tests/`: pytest suite. `unit/`: no simulator, command, subprocess or stored dataset.
+  `integration/`: uses at least one of them. `regression/`: compares behaviour with a
+  committed reference (golden runs, sample dataset, regression cases). Shared helpers and
+  `golden/` stay at the top level.
 - `docs/`: requirements, architecture, simulation, controllers, faults, safety metrics,
   datasets, roadmap, limitations, decisions, data dictionary.
 - `examples/`: runnable examples, checked by mypy and run by a test.
@@ -171,7 +190,7 @@ never hard-code path separators.
   (`ground_truth`, `faults`, `interfaces/execution.py`, `storage/private.py`,
   `datasets`, `training`, `benchmarks`, `cli.py`) and `data_dictionary.py` may import fault labels. Blind code
   reads stored runs through `PublicStore` and never opens the `ground_truth/` half of
-  a store. `tests/test_boundary.py` enforces both; do not weaken that test.
+  a store. `tests/integration/test_boundary.py` enforces both; do not weaken that test.
 - Synthetic faults are research constructs. A fault being active is not a failure:
   never mark a run as failed because a fault was injected.
 - True distances and speeds are hidden too, not only fault labels. The blind side
@@ -203,11 +222,11 @@ never hard-code path separators.
 - Keep the physics rate (`time_step_s`) and the control rate (`control_period_s`)
   distinct, and say which one a statement refers to. See `docs/simulation.md`.
 - Within `src/`, only `simulation/highway_env_backend.py` may import HighwayEnv
-  (`tests/test_boundary.py` checks this). Changes to HighwayEnv's
+  (`tests/integration/test_boundary.py` checks this). Changes to HighwayEnv's
   default behaviour are listed in `docs/simulation.md`; keep that list current.
 - HighwayEnv is pinned below the next minor release. Raise the pin only by following
   "Upgrading HighwayEnv" in `docs/simulation.md`. When the adapter starts using another
-  HighwayEnv internal, add it to `tests/test_highway_env_contract.py`.
+  HighwayEnv internal, add it to `tests/integration/test_highway_env_contract.py`.
 - Runs are headless by default. Never set `SDL_VIDEODRIVER=dummy`: HighwayEnv then
   renders blank images.
 

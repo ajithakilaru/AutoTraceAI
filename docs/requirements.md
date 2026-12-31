@@ -148,7 +148,7 @@ The system shall identify failure patterns from public data using machine learni
 
 - AC1: Feature extraction reads public data only; a test fails if a diagnosis module
   imports the fault or ground-truth packages. Met by the restricted feature set in
-  `autotrace_ai.ml` and `tests/test_boundary.py`; the simulator-assisted set in
+  `autotrace_ai.ml` and `tests/integration/test_boundary.py`; the simulator-assisted set in
   `ml.assisted` reads true kinematics, is not a diagnosis input, and never reads labels.
 - AC2: The output is a ranked list of candidate failure mechanisms with scores, each
   labelled as a hypothesis. Met by `autotrace-ai diagnose`.
@@ -191,7 +191,7 @@ The system shall generate a regression test from a minimized scenario.
 
 Met by `autotrace-ai regression`, with one difference to AC1: the generated artefact is a JSON
 definition that includes the scenario, and one data-driven test,
-`tests/test_regression_cases.py`, runs every definition. No Python is generated. See
+`tests/regression/test_regression_cases.py`, runs every definition. No Python is generated. See
 [regression.md](regression.md).
 
 ### FR-11 Agentic orchestration (Phase 12)
@@ -199,7 +199,8 @@ definition that includes the scenario, and one data-driven test,
 The system shall orchestrate the diagnosis workflow as a LangGraph graph.
 
 - AC1: The graph covers detection, diagnosis, counterfactual validation, minimization
-  and test generation.
+  and test generation. Partly met: the agent reads regression results, but exporting a case
+  stays a step for a person.
 - AC2: The agent reaches simulation, metrics and ML only through typed tools; safety
   metrics and verdicts come from those tools and are never produced by the LLM.
 - AC3: The agent has no tool that reads ground truth.
@@ -213,8 +214,12 @@ The system shall present runs and findings in a Streamlit dashboard.
 - AC1: A user can browse runs, view telemetry plots and read a diagnosis report.
 - AC2: Every finding is shown with its status: hypothesis, supported contributing
   factor or inconclusive.
-- AC3: The dashboard reads stored results only and triggers no hidden computation of
-  safety metrics.
+- AC3: The dashboard computes no safety metric or finding itself. It shows stored results and
+  starts experiments of the existing engines only when the user asks. (Changed on 2026-12-31:
+  until then it was to read stored results only.)
+- AC4: Rerunning a page never starts an experiment twice. More than 5 simulations need approval.
+- AC5: Injected faults and true distances of stored runs appear only on the separate evaluation
+  page.
 
 ### FR-13 Diagnosis report (Phase 12)
 

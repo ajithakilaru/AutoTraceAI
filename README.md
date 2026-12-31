@@ -7,7 +7,7 @@ patterns with machine learning, tests candidate failure mechanisms by counterfac
 re-simulation, shrinks failing scenarios to minimal reproducers and turns them into
 regression tests.
 
-> **Status: Phase 8 clustering benchmark in progress.** The repository contains:
+> **Status: Phases 1 to 13 are complete; evaluation and release remain.** The repository contains:
 >
 > - the project foundation, the validated data schemas and the component interfaces;
 > - a HighwayEnv simulation backend and a simulation-only ACC/AEB controller;
@@ -19,8 +19,8 @@ regression tests.
 > clustering benchmark compares K-Means and HDBSCAN over restricted and
 > simulator-assisted features, and failed runs get a ranked list of failure
 > hypotheses, which counterfactual simulation can support or reject. Failing scenarios
-> can be minimized and turned into regression tests. The agent workflow and the dashboard
-> are not implemented yet. See the [roadmap](docs/roadmap.md).
+> can be minimized and turned into regression tests. An agent runs these steps on request and
+> cites its evidence, and a local dashboard shows and starts all of this. See the [roadmap](docs/roadmap.md).
 
 > **Simulation only.** The controllers in this project exist to produce interesting
 > failures in a simulator. They are not production driving software and must not be
@@ -132,6 +132,14 @@ of all other runs are used only to score the diagnosis afterwards.
   reproduce intentional defects in the 1.1 versions and pass with 1.2; six nominal scenarios
   still pass. GitHub Actions run the suite on Linux and Windows. This is not a safety
   validation. See [docs/regression.md](docs/regression.md).
+- **An investigation agent.** `autotrace-ai agent ask` runs a LangGraph workflow over the
+  engines above. It works with fixed rules or a language model through OpenRouter. Code checks
+  every finding against cited runs and metrics, and expensive experiments need approval. It
+  never sees injected faults. No language model has been evaluated yet. See
+  [docs/agent.md](docs/agent.md) and the [demonstration](docs/agent_demo.md).
+- **An engineering dashboard.** Eleven Streamlit pages to edit and run scenarios, replay them,
+  explore failures, test repairs, minimize, compare software versions and ask the agent. See
+  [Launch the dashboard](#launch-the-dashboard).
 
 ```bash
 uv run autotrace-ai simulate configs/scenarios/emergency_braking.json --plot data/plots/emergency_braking.png
@@ -177,12 +185,32 @@ Requires [uv](https://docs.astral.sh/uv/). uv installs Python 3.11 itself if nee
 uv sync                 # create .venv and install locked dependencies
 uv sync --extra cpu     # the same plus PyTorch; without it the autoencoder tests are skipped
 uv run pytest           # tests
+uv run pytest tests/unit   # only the fast ones; also tests/integration, tests/regression
 uv run ruff check .     # lint
 uv run ruff format .    # format
 uv run mypy             # type check
 uv run pytest --cov     # tests with coverage, as in CI
 uv run python -m autotrace_ai.data_dictionary   # regenerate docs/data_dictionary.md
 ```
+
+### Launch the dashboard
+
+```bash
+uv sync
+uv run autotrace-ai dashboard
+```
+
+It opens at <http://127.0.0.1:8501>; stop it with Ctrl+C. Use `--port` for another port and
+`--no-browser` to open the address yourself. It works right after cloning, with 18 committed
+sample runs that are labelled as sample data. No API key is needed.
+
+To try it, select run `r08446d99f3c43f7dd5cd` in the **Counterfactual Lab** and press
+**Run counterfactuals**. The full walkthrough, the rules and the limits are in
+[docs/dashboard.md](docs/dashboard.md).
+
+![Dashboard overview with the sample data](docs/images/dashboard/overview.png)
+
+![AI Investigator: findings with their evidence, chosen by fixed rules](docs/images/dashboard/ai_investigator.png)
 
 ## Repository layout
 
@@ -196,7 +224,7 @@ examples/           runnable examples
 regression/cases/   regression test definitions, failure and nominal
 notebooks/          executed exploratory notebooks (dataset, failures, features)
 src/autotrace_ai/   the package, one subpackage per responsibility
-tests/              pytest suite
+tests/              pytest suite: unit/, integration/ and regression/
 ```
 
 ## Documentation
@@ -214,6 +242,8 @@ tests/              pytest suite
 - [Counterfactual investigation](docs/counterfactual.md): method, evidence rules and limits
 - [Scenario minimization](docs/minimization.md): the failure predicate, reduction rules and claims
 - [Regression tests and CI](docs/regression.md): versions, cases, outcomes and GitHub Actions
+- [Investigation agent](docs/agent.md): workflow, tools, evidence check, limits and evaluation
+- [Dashboard](docs/dashboard.md): launch, pages, demonstration, rules and limits
 - [Roadmap](docs/roadmap.md): development phases and their status
 - [Limitations](docs/limitations.md): simulation assumptions and research limits
 - [Decisions](docs/decisions.md): architecture decision records
@@ -221,9 +251,9 @@ tests/              pytest suite
 ## Technology
 
 Python 3.11, uv, Pydantic, HighwayEnv, Gymnasium, NumPy, Pillow, matplotlib, DuckDB,
-Apache Arrow and Parquet, pandas, scikit-learn, Jupyter notebooks, Pytest, Ruff and
+Apache Arrow and Parquet, pandas, scikit-learn, LangGraph, Streamlit, Plotly, Jupyter notebooks, Pytest, Ruff and
 mypy today. Optional CPU PyTorch is available through the `cpu` extra for telemetry
-autoencoder research. Planned, phase by phase: LangGraph, Streamlit and Plotly.
+autoencoder research.
 
 ## License
 

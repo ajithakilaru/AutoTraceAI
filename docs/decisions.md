@@ -687,7 +687,7 @@ Decision:
 - **Small catalog blocks.** Catalogs are attached with a 16 kB block size, which keeps
   a new catalog at about 0.4 MB instead of several MB.
 - **Boundary.** `storage.public` and its helpers join the blind paths of
-  `tests/test_boundary.py`; `storage.private` and `datasets` join the fault-label
+  `tests/integration/test_boundary.py`; `storage.private` and `datasets` join the fault-label
   readers. A runtime test checks that importing `storage.public` loads no ground truth.
 - **Access.** Blind code reaches the public catalog through `PublicStore` and never
   opens the ground-truth catalog or files.
@@ -799,7 +799,7 @@ Decision:
   except `ml.assisted`, which `ml/__init__` never imports.
   - Blind modules may not import `ground_truth`, `faults`, `safety`, `telemetry`,
     `storage.private`, `datasets`, `cli` or `ml.assisted`.
-  - `tests/test_boundary.py` checks their imports and what importing them loads.
+  - `tests/integration/test_boundary.py` checks their imports and what importing them loads.
 - **Two sets.**
   - **Restricted** features use the public telemetry and the public scenario script.
   - **Assisted** features also use true kinematics. They read an explicit column list
@@ -1148,3 +1148,54 @@ Decision:
 
 Consequences: A HighwayEnv upgrade makes every comparison invalid until the cases are exported
 again. That is intended.
+
+## ADR-050: The agent plans and words; engines and code decide what is true
+
+Date: 2026-12-30. Status: Accepted.
+
+Context: A language model can read a loosely worded request and choose a sensible next step. It
+also invents numbers and overstates results. Tests and CI must work without one.
+
+Decision:
+
+- LangGraph holds the workflow, the loop limits and the interrupt for approval. A policy fills
+  the gaps. The policy with fixed rules is the default and the fallback; the other asks a model.
+- The model answers typed forms and gets no tool of its own. The toolbox validates arguments,
+  counts simulations at the simulator and enforces approval, independently of the graph.
+- The agent is blind. A new protocol, `StoredRunSimulators`, gives it simulators whose hidden
+  setup stays in the execution layer. The safety tool returns the verdict, the failure signature
+  and observed figures; true distances stay hidden.
+- Findings are structured. Code checks references, numbers and statuses, and the record repeats
+  the check on loading. A second model as a judge was rejected: it would need checking itself.
+- The counterfactual engine was split into a session that advances one run at a time.
+  `investigate` uses it too, so there is one implementation. A test compares both ways.
+- `langchain-openai` with a base URL serves OpenRouter and similar services. Both libraries are
+  normal dependencies, because the fixed rules use the graph as well.
+
+Consequences: The check is about form, not meaning (see limitations). Free wording needs a
+language model: the rules met 1 of 15 paraphrases.
+
+## ADR-051: The dashboard is blind and starts experiments through a workbench
+
+Date: 2026-12-31. Status: Accepted. Changes AC3 of FR-12.
+
+Context: The dashboard was planned as a viewer. It is now also the place to run experiments,
+which need the hidden setup of a run. Streamlit runs a page again after every click.
+
+Decision:
+
+- Pages stay in the blind package and call a `Workbench` protocol. The execution layer
+  implements it and starts the application, as for the agent and the minimizer.
+- The page with hidden labels is part of `benchmarks`, shows nothing until it is switched on, and
+  no other page links to its content.
+- Runs of the Simulation Lab have no injected fault and a setup chosen by the user, so their
+  true metrics and trajectory are not hidden. They are kept in a store of their own.
+- One process-wide worker runs experiments. An active request with equal input is joined, not
+  repeated. The approval limit is the agent's, so there is one number.
+- Caches are keyed by file size and modification time instead of a time limit.
+- `investigate` accepts a selection of hypotheses. The rules for a status are unchanged; an
+  unselected hypothesis stays untested. Selected investigations are stored apart from full ones.
+- Plotly has no type stubs that accept its text axes, so mypy treats it as untyped.
+
+Consequences: There is still one implementation of every engine and metric. Experiments wait for
+each other, which is acceptable for one user.

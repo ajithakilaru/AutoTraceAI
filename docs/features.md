@@ -40,7 +40,7 @@ fall back to the committed 18-run sample when that store does not exist.
 | `ml.assisted` | **no** | Simulator-assisted features from true kinematics. |
 | `datasets.analysis` | no | Analysis tables joining public data with labels, for notebooks only. |
 
-"Blind" modules read the public half of a store only. `tests/test_boundary.py` checks
+"Blind" modules read the public half of a store only. `tests/integration/test_boundary.py` checks
 this, in three ways:
 
 - they import nothing from `ground_truth`, `faults`, `safety`, `telemetry`,
@@ -180,7 +180,7 @@ partitions (ADR-037).
   - preprocessing.
 
 The notebooks read labels through `datasets.analysis` for analysis only, joined after
-extraction. They are committed executed, with outputs; `tests/test_notebooks.py`
+extraction. They are committed executed, with outputs; `tests/unit/test_notebooks.py`
 checks that, and that no notebook fits a scaler or imputer itself. The figures below
 are written to `docs/figures/eda` from the large dataset.
 

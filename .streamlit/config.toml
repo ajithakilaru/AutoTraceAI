@@ -1,0 +1,31 @@
+# Look of the dashboard. Start it with: uv run autotrace-ai dashboard
+[theme]
+base = "light"
+primaryColor = "#1b64be"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f5f8"
+textColor = "#191919"
+borderColor = "#d8dee6"
+baseRadius = "small"
+showWidgetBorder = true
+headingFontSizes = ["1.9rem", "1.35rem", "1.15rem", "1rem", "0.95rem", "0.9rem"]
+metricValueFontSize = "1.5rem"
+chartCategoricalColors = ["#257de0", "#f47230", "#00b894"]
+
+[theme.sidebar]
+backgroundColor = "#14202e"
+secondaryBackgroundColor = "#22354a"
+textColor = "#e8edf3"
+primaryColor = "#6aabf1"
+borderColor = "#33475e"
+
+[browser]
+gatherUsageStats = false
+
+[server]
+# The dashboard starts simulations and has no login, so it is offered to this machine only.
+address = "127.0.0.1"
+
+[client]
+toolbarMode = "viewer"
+showErrorDetails = "type"

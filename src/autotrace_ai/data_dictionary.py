@@ -135,10 +135,47 @@ from autotrace_ai.schemas import (
     Verdict,
     unit_of,
 )
+from autotrace_ai.schemas.agent import (
+    AgentConfig,
+    AgentFinding,
+    AgentRecord,
+    ApprovalRecord,
+    ApprovalRequest,
+    ClaimKind,
+    EvidenceItem,
+    EvidenceRef,
+    ExperimentDecision,
+    Goal,
+    HypothesisState,
+    InvestigationStatus,
+    ModelUsage,
+    PolicyKind,
+    RefusalReason,
+    RejectedFinding,
+    RequestInterpretation,
+    ToolCall,
+    ToolName,
+    ToolResult,
+    ToolStatus,
+)
 
 DEFAULT_OUTPUT: Final = Path("docs/data_dictionary.md")
 
 PUBLIC_MODELS: Final[tuple[type[BaseModel], ...]] = (
+    AgentRecord,
+    AgentConfig,
+    ModelUsage,
+    RequestInterpretation,
+    ToolCall,
+    ToolResult,
+    EvidenceItem,
+    EvidenceRef,
+    HypothesisState,
+    ExperimentDecision,
+    ApprovalRequest,
+    ApprovalRecord,
+    AgentFinding,
+    RejectedFinding,
     ScenarioConfig,
     VehicleConfig,
     TrafficActorConfig,
@@ -224,6 +261,13 @@ PRIVATE_MODELS: Final[tuple[type[BaseModel], ...]] = (
 )
 
 ENUMS: Final[tuple[type[Enum], ...]] = (
+    ToolName,
+    ToolStatus,
+    Goal,
+    RefusalReason,
+    ClaimKind,
+    PolicyKind,
+    InvestigationStatus,
     ScenarioType,
     SafetyMetric,
     Unit,

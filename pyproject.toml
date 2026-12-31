@@ -11,14 +11,18 @@ dependencies = [
     # The adapter relies on HighwayEnv internals: raise this pin only as described in
     # "Upgrading HighwayEnv" in docs/simulation.md.
     "highway-env>=1.12.2,<1.13",
+    "langchain-openai>=1.8.11",
+    "langgraph>=1.3.6",
     "matplotlib>=3.10",
     "numpy>=2.4.6",
     "pandas>=3.1.2",
     "pillow>=13.0.0",
+    "plotly>=7.3.0",
     "pyarrow>=26.0.1",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.5",
     "scikit-learn>=1.9.1",
+    "streamlit>=1.57",
 ]
 
 [project.scripts]
@@ -58,6 +62,7 @@ addopts = ["-ra", "--strict-markers", "--strict-config"]
 xfail_strict = true
 markers = [
     "render: needs pygame offscreen rendering",
+    "live: calls a paid language model; runs only with AUTOTRACE_LIVE_LLM_TESTS=1",
 ]
 
 [tool.coverage.run]
@@ -118,6 +123,11 @@ ignore_missing_imports = true
 # pyarrow ships without type information. See ADR-034.
 [[tool.mypy.overrides]]
 module = ["pyarrow", "pyarrow.*"]
+ignore_missing_imports = true
+
+# Plotly ships without type information. The stub package rejects text on an axis. See ADR-051.
+[[tool.mypy.overrides]]
+module = ["plotly", "plotly.*"]
 ignore_missing_imports = true
 
 # scikit-learn ships without type information. See ADR-038.

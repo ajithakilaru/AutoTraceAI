@@ -408,6 +408,8 @@ class InvestigationTermination(StrEnum):
     REPRODUCTION_FAILED = "reproduction_failed"
     """The original failure did not repeat bit for bit, so nothing was tested."""
     TOO_MANY_UNUSABLE_RUNS = "too_many_unusable_runs"
+    STOPPED_BY_CALLER = "stopped_by_caller"
+    """Whoever drove the investigation step by step stopped it with tests left."""
 
 
 class RunLink(StrictModel):

@@ -26,7 +26,7 @@ from tests.conftest import (
     scenario_dict,
     set_path,
 )
-from tests.test_run_schemas import make_metadata, make_sample, make_world
+from tests.unit.test_run_schemas import make_metadata, make_sample, make_world
 
 # Golden values. They change only when the schema or an example file changes; update
 # them deliberately, because every stored run hash changes at the same moment.
