@@ -4,8 +4,8 @@ Runtime packages of the locked environment on Windows, without PyTorch and witho
 development tools. The licence is what each package states in its own metadata, read on
 2026-12-31. This list is an engineering inventory, not legal advice.
 
-**AutoTrace AI itself has no licence yet.** Until its owner chooses one, others may not reuse
-the code, although the repository is public.
+AutoTrace AI itself is under the [Apache License 2.0](../LICENSE). That licence does not cover
+the packages below.
 
 Packages that are not under a permissive licence:
 

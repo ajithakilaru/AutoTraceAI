@@ -7,7 +7,7 @@ patterns with machine learning, tests candidate failure mechanisms by counterfac
 re-simulation, shrinks failing scenarios to minimal reproducers and turns them into
 regression tests.
 
-> **Status: Phases 1 to 14 are implemented and evaluated; a licence and a tagged release remain. See the [validation report](docs/validation_report.md).** The repository contains:
+> **Status: Phases 1 to 14 are implemented and evaluated; a tagged release remains. See the [validation report](docs/validation_report.md).** The repository contains:
 >
 > - the project foundation, the validated data schemas and the component interfaces;
 > - a HighwayEnv simulation backend and a simulation-only ACC/AEB controller;
@@ -273,4 +273,5 @@ autoencoder research.
 
 ## License
 
-No license has been chosen yet. Until one is added, the code is not licensed for reuse.
+Copyright 2026 Ajitha. Licensed under the [Apache License, Version 2.0](LICENSE). The runtime
+packages have their own licences; see [Third-party licences](docs/third_party_licenses.md).
