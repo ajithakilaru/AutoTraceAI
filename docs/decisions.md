@@ -1199,3 +1199,32 @@ Decision:
 
 Consequences: There is still one implementation of every engine and metric. Experiments wait for
 each other, which is acceptable for one user.
+
+## ADR-052: The release is measured on fresh scenarios, and deployed as one CPU container
+
+Date: 2026-12-31. Status: Accepted.
+
+Context: The evaluation part of `large_v1` has been scored several times, so it is no longer
+untouched. The project had no single command to repeat its measurements and no deployment.
+
+Decision:
+
+- `release_test_v1` is a new dataset with its own seed and evaluation runs only. Models and
+  settings come from the development and validation runs of `large_v1`. The evaluation stops if
+  a test scenario occurs in any other recipe. Its results must not lead to tuning; a changed
+  method needs a recipe with a new seed.
+- `release-benchmark` runs independent sections and stores each with the hashes of its inputs, so
+  an interrupted evaluation continues and stale results are not used. A section that did not
+  run is shown as not run.
+- Strategies are compared at equal numbers of simulations, the reproduction included.
+- Minimized failures are simulated again and compared by code that the minimizer does not use.
+- Runs are compared in everything they record except the time stamp of the run.
+- The container holds the package, the configuration, the sample store and the trained
+  diagnosis model. It needs no network. A second image with PyTorch was left out, because
+  nothing in the workflow uses it.
+- The model is committed (11 KB) instead of trained in the demo, which would need the large
+  dataset. A test checks that it fits the current feature definitions.
+- `quick-demo` calls the ordinary commands, so it cannot drift away from them.
+
+Consequences: The shared simulator and the shared author of faults and features remain; a fresh
+seed does not remove them (see limitations).
