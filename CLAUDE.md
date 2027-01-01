@@ -36,6 +36,9 @@ uv run python examples/counterfactual_demo.py docs/counterfactual_demo.md   # re
 uv run autotrace-ai minimize configs/scenarios/stop_and_go_traffic.json --fault configs/faults/distance_observation_bias.json   # shrink a failing scenario into data/minimizations
 uv run autotrace-ai regression run   # corrected version against regression/cases; exit code 3 = not satisfied
 uv run autotrace-ai agent ask "Investigate run <id>" --store datasets/sample   # LangGraph agent, fixed rules; --mode llm needs .env (uv run --env-file .env)
+uv run autotrace-ai quick-demo   # complete workflow on the sample data, offline, about a minute
+uv run autotrace-ai release-benchmark   # benchmarks/release_results.md; hours; stored sections in data/release are reused
+docker compose run --rm demo   # the quick demo in the CPU container without network (docs/deployment.md)
 uv run autotrace-ai dashboard   # Streamlit dashboard on 127.0.0.1:8501; --port, --no-browser
 uv run autotrace-ai agent evaluate   # benchmarks/agent_results.md; run `regression run` first
 uv run python examples/agent_demo.py docs/agent_demo.md   # regenerate the demonstration (a test compares it)
@@ -119,6 +122,13 @@ never hard-code path separators.
   derive from labels, so they are stored in the ground-truth half only. The strategy
   benchmark (ADR-047) keeps its hidden evidence in `data/strategy_benchmark`. Never tune a
   strategy on `strategy_test_v1`; a changed strategy needs a recipe with a new seed.
+- `benchmarks/release.py` and `release_report.py` in the package: the release evaluation on
+  `release_test_v1` (ADR-052). Never tune anything on that dataset; a changed method needs a
+  recipe with a new seed. `faults/quick_demo.py`: the quick demo, built from ordinary commands.
+- `configs/models/`: the committed diagnosis model. After a change of the feature definitions,
+  train it again and copy it here; a test checks the match.
+- `docs/traceability.md`: criterion to code to tests, checked by a test. Update it with every new
+  or changed criterion, and never mark a gap as met.
 - `configs/`: project settings (YAML) and example scenarios, controller tunings,
   faults (including severity variants) and safety evaluation settings and requirement
   sets (`configs/safety/`) and dataset recipes (`configs/datasets/`), all JSON. Every

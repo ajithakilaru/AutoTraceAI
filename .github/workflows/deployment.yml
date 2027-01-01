@@ -1,0 +1,77 @@
+# The supported ways to install the software: a clean installation and the CPU container.
+# Nothing is published. No key is used. See docs/deployment.md.
+name: Deployment
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deployment-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  clean-install:
+    name: clean installation (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      # No cache: every package is downloaded as on a new machine.
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - name: Install the runtime dependencies only
+        run: uv sync --locked --no-dev
+      - name: Run the complete workflow
+        run: uv run --no-sync autotrace-ai quick-demo --output reports/quick_demo
+      - name: Show the summary
+        if: always()
+        run: cat reports/quick_demo/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quick-demo-${{ matrix.os }}
+          path: reports/
+          if-no-files-found: error
+          retention-days: 14
+
+  container:
+    name: container (CPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the Compose file
+        run: docker compose --profile demo config --quiet
+      - name: Build the image
+        run: docker compose build dashboard
+      - name: Run the complete workflow without network access
+        run: docker compose run --rm demo
+      - name: Start the dashboard and wait until it is healthy
+        run: docker compose up --detach --wait --wait-timeout 180 dashboard
+      - name: Check the running dashboard
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8501/_stcore/health
+          test "$(docker compose exec -T dashboard id -u)" = 10001
+          docker compose port dashboard 8501 | grep '^127\.0\.0\.1:'
+      - name: Show the logs
+        if: always()
+        run: docker compose logs dashboard
+      - name: Stop
+        if: always()
+        run: docker compose down --volumes

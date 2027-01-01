@@ -7,7 +7,7 @@ patterns with machine learning, tests candidate failure mechanisms by counterfac
 re-simulation, shrinks failing scenarios to minimal reproducers and turns them into
 regression tests.
 
-> **Status: Phases 1 to 13 are complete; evaluation and release remain.** The repository contains:
+> **Status: Phases 1 to 14 are implemented and evaluated; a licence and a tagged release remain. See the [validation report](docs/validation_report.md).** The repository contains:
 >
 > - the project foundation, the validated data schemas and the component interfaces;
 > - a HighwayEnv simulation backend and a simulation-only ACC/AEB controller;
@@ -26,7 +26,7 @@ regression tests.
 > failures in a simulator. They are not production driving software and must not be
 > used on a vehicle.
 
-## Planned pipeline
+## Pipeline
 
 ```mermaid
 flowchart LR
@@ -177,6 +177,18 @@ scenario = load_scenario(Path("configs/scenarios/emergency_braking.json"))
 print(scenario.scenario_type, scenario.scenario_hash())
 ```
 
+## Try it
+
+```bash
+uv sync --locked --no-dev
+uv run --no-sync autotrace-ai quick-demo     # the complete workflow, offline, about a minute
+docker compose run --rm demo                 # the same in a container without network
+```
+
+It judges a faulty run, ranks hypotheses, tests them by simulation, minimizes a failure, turns it
+into a regression case, checks the corrected version and asks the agent. No key is needed. See
+[docs/deployment.md](docs/deployment.md).
+
 ## Getting started
 
 Requires [uv](https://docs.astral.sh/uv/). uv installs Python 3.11 itself if needed.
@@ -244,6 +256,10 @@ tests/              pytest suite: unit/, integration/ and regression/
 - [Regression tests and CI](docs/regression.md): versions, cases, outcomes and GitHub Actions
 - [Investigation agent](docs/agent.md): workflow, tools, evidence check, limits and evaluation
 - [Dashboard](docs/dashboard.md): launch, pages, demonstration, rules and limits
+- [Deployment](docs/deployment.md): local installation, container, quick demo, release evaluation
+- [Validation report](docs/validation_report.md): test and benchmark results, open issues, readiness
+- [Traceability](docs/traceability.md): requirement to code to tests
+- [Third-party licences](docs/third_party_licenses.md): runtime packages
 - [Roadmap](docs/roadmap.md): development phases and their status
 - [Limitations](docs/limitations.md): simulation assumptions and research limits
 - [Decisions](docs/decisions.md): architecture decision records

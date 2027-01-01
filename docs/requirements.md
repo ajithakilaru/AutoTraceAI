@@ -4,16 +4,13 @@ Each requirement has an identifier, the roadmap phase that delivers it, and acce
 criteria that can be checked by a test or an inspection. Phases are defined in
 [roadmap.md](roadmap.md).
 
-Status on 2026-12-30: these are met:
+Status on 2026-12-31: every criterion is implemented except these. The full list with code
+and tests is in [traceability.md](traceability.md).
 
-- FR-01, FR-02 (longitudinal part), FR-03, FR-04 and FR-05;
-- FR-06, including the campaigns (AC9, Phase 7);
-- FR-07 (Phase 8) and FR-08 (Phase 9);
-- FR-14 to FR-17;
-- NFR-02, NFR-03, NFR-04, NFR-06, NFR-07 and NFR-08.
-
-NFR-01 is met as far as hashing and the lock file go. Everything
-else is planned.
+- FR-02 AC1 is not met: there is no lateral controller.
+- FR-10 AC1, FR-11 AC1 and FR-13 AC1 are partly met: regression cases are definitions run by one
+  shared test, and the agent neither exports them nor names them in its report.
+- NFR-05 AC1 is partly met: two result reports name no configuration hash.
 
 ## Terms
 

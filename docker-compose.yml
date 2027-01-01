@@ -1,0 +1,35 @@
+# CPU-only deployment on one machine.
+#   docker compose up --build          dashboard on http://127.0.0.1:8501
+#   docker compose run --rm demo       the complete workflow, without network access
+# No key is needed. The language model mode is not configured here on purpose.
+
+x-autotrace: &autotrace
+  build: .
+  image: autotrace-ai:local
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  dashboard:
+    <<: *autotrace
+    ports:
+      - "127.0.0.1:${AUTOTRACE_PORT:-8501}:8501" # this machine only: there is no login
+    volumes:
+      - autotrace-data:/app/data
+    restart: unless-stopped
+
+  demo:
+    <<: *autotrace
+    profiles: [demo]
+    command: [quick-demo]
+    network_mode: none
+    healthcheck:
+      disable: true
+    volumes:
+      - autotrace-data:/app/data
+
+volumes:
+  autotrace-data:

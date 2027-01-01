@@ -33,7 +33,7 @@ campaigns. Phases 8 to 15 keep their numbers (ADR-027).
 | 11 | Regression test generation | Complete (2026-12-30) |
 | 12 | Agentic orchestration | Complete (2026-12-30) |
 | 13 | Dashboard | Complete (2026-12-31) |
-| 14 | Evaluation and release | Not started |
+| 14 | Evaluation and release | Evaluated (2026-12-31); licence and tagged release open |
 | 15 | Optional: PyTorch research extension | Complete (2026-12-29): CPU telemetry autoencoder |
 | Later | Optional: CARLA backend | Not scheduled |
 
@@ -493,12 +493,18 @@ and ADR-051.
 Exit criteria: the dashboard starts and displays a stored run and its findings. Checked in
 Chrome with the sample data and with the full experiment store.
 
-## Phase 14: Evaluation and release
+## Phase 14: Evaluation and release (evaluated; release open)
 
 Requirements: NFR-05, NFR-08, NFR-10.
 
-- Reproducible benchmark campaign; results published with seeds and hashes.
-- Documentation pass, license, tagged release.
+- `release-benchmark`: every part measured on a fresh dataset, with seeds and hashes, in
+  [release_results.md](../benchmarks/release_results.md).
+- `quick-demo`, the CPU container, a deployment workflow, the traceability matrix and the
+  licence inventory (ADR-052, [deployment.md](deployment.md)).
+- Results, open issues and the readiness assessment: [validation_report.md](validation_report.md).
+
+Open: a licence, which only the owner can choose, a tagged release, and the gaps named in
+[traceability.md](traceability.md).
 
 Exit criteria: a reader can reproduce every published number from the README.
 

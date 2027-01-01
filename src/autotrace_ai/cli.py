@@ -28,6 +28,8 @@ Commands:
 * ``agent ask``: answer a request about recorded runs with the LangGraph workflow, by fixed
   rules or, with ``--mode llm``, with a language model. ``agent evaluate`` scores it.
 * ``dashboard``: open the Streamlit dashboard in the browser.
+* ``quick-demo``: the complete workflow on the committed sample data, offline.
+* ``release-benchmark``: measure every part on fresh scenarios and write a report.
 * ``train-diagnosis``: train the diagnosis model on the labels of development failures.
 * ``diagnose``: rank failure hypotheses of failed runs from public data only.
 * ``score-diagnosis``: score stored diagnoses against the hidden fault labels.
@@ -491,6 +493,53 @@ def _add_dashboard_parser(
     )
     dashboard.add_argument("--port", type=int, default=8501, help="port (default: 8501)")
     dashboard.add_argument("--no-browser", action="store_true", help="do not open a browser window")
+    dashboard.add_argument(
+        "--address",
+        default="127.0.0.1",
+        help="address to listen on (default: 127.0.0.1). There is no login: use another address "
+        "only in a container or behind an access control",
+    )
+
+
+def _add_release_parsers(
+    commands: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    demo = commands.add_parser(
+        "quick-demo",
+        help="run the complete workflow on the sample data",
+        description="Simulate, judge, diagnose, investigate, minimize, export and check a "
+        "regression case and ask the agent. Works offline. Run it in the project folder.",
+    )
+    demo.add_argument(
+        "--output",
+        type=Path,
+        default=Path("data/quick_demo"),
+        help="folder for the results (default: data/quick_demo)",
+    )
+    release = commands.add_parser(
+        "release-benchmark",
+        help="measure every part of the project on fresh scenarios",
+        description="Generates missing datasets, evaluates each part and writes a Markdown "
+        "report. Finished sections are stored and used again. Reads fault labels.",
+    )
+    release.add_argument("--store", type=Path, default=Path("data/store"), help="experiment store")
+    release.add_argument(
+        "--output", type=Path, default=Path("data/release"), help="folder for section results"
+    )
+    release.add_argument(
+        "--report", type=Path, default=Path("benchmarks/release_results.md"), help="report file"
+    )
+    release.add_argument(
+        "--training-recipe", type=Path, default=Path("configs/datasets/large_v1.json")
+    )
+    release.add_argument(
+        "--test-recipe", type=Path, default=Path("configs/datasets/release_test_v1.json")
+    )
+    release.add_argument("--workers", type=int, default=2, help="processes (default: 2)")
+    release.add_argument(
+        "--only", nargs="+", metavar="SECTION", help="run these sections only, for example agent"
+    )
+    release.add_argument("--rerun", action="store_true", help="measure stored sections again")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -812,6 +861,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_minimize_parser(commands)
     _add_agent_parser(commands)
     _add_dashboard_parser(commands)
+    _add_release_parsers(commands)
     _add_regression_parser(commands)
     for command, summary, description in (
         (
@@ -844,6 +894,13 @@ def _build_parser() -> argparse.ArgumentParser:
             "--dataset", help="dataset name; may be left out when the store holds one dataset"
         )
         if command == "diagnose":
+            diagnosis_parser.add_argument(
+                "--method",
+                choices=["both", *(m.value for m in DiagnosisMethod)],
+                default="both",
+                help="method (default: both). label_free needs a passing development run of every "
+                "scenario type",
+            )
             diagnosis_parser.add_argument("--run", help="also print the hypotheses of this run")
         if command == "score-diagnosis":
             diagnosis_parser.add_argument(
@@ -2120,10 +2177,12 @@ def _diagnose(args: argparse.Namespace, name: str) -> int:
         raise ValueError(f"no trained model for {name}; run `train-diagnosis` first")
     model = load_json(path, DiagnosisModel)
     table, manifest = restricted_feature_table(args.store, name)
-    for diagnoses in (
-        diagnose_supervised(args.store, name, table, manifest.spec_hash, model),
-        diagnose_label_free(args.store, name, table),
-    ):
+    results = []
+    if args.method in ("both", DiagnosisMethod.SUPERVISED.value):
+        results.append(diagnose_supervised(args.store, name, table, manifest.spec_hash, model))
+    if args.method in ("both", DiagnosisMethod.LABEL_FREE.value):
+        results.append(diagnose_label_free(args.store, name, table))
+    for diagnoses in results:
         stored = write_json(diagnoses_path(args.store, name, diagnoses.method), diagnoses)
         count = len(diagnoses.diagnoses)
         print(f"{diagnoses.method.value:17}: {count} failed runs diagnosed, {stored}")
@@ -2262,7 +2321,10 @@ def _strategy_benchmark(args: argparse.Namespace) -> int:
 def _dashboard(args: argparse.Namespace) -> int:
     app = Path(__file__).parent / "faults" / "dashboard_app.py"
     command = [sys.executable, "-m", "streamlit", "run", str(app)]
-    command += [f"--server.port={args.port}", "--server.address=127.0.0.1"]
+    command += [f"--server.port={args.port}", f"--server.address={args.address}"]
+    if args.address in {"0.0.0.0", "::"}:
+        # Without it Streamlit asks an outside service for the public address of this machine.
+        command.append("--browser.serverAddress=localhost")
     if args.no_browser:
         command.append("--server.headless=true")
     try:
@@ -2271,11 +2333,57 @@ def _dashboard(args: argparse.Namespace) -> int:
         return EXIT_OK
 
 
+def _quick_demo(args: argparse.Namespace) -> int:
+    from autotrace_ai.faults.quick_demo import run_quick_demo
+
+    try:
+        return EXIT_OK if run_quick_demo(args.output, main) else EXIT_NOT_SATISFIED
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+
+
+def _release_benchmark(args: argparse.Namespace) -> int:
+    from autotrace_ai.benchmarks.release import SECTIONS, ReleaseSettings, run_sections
+    from autotrace_ai.benchmarks.release_report import render_report
+
+    names = args.only or list(SECTIONS)
+    try:
+        if unknown := sorted(set(names) - set(SECTIONS)):
+            raise ValueError(f"unknown sections {unknown}; choose from {', '.join(SECTIONS)}")
+        if args.workers < 1:
+            raise ValueError("--workers must be at least 1")
+        settings = ReleaseSettings(
+            root=Path(),
+            store=args.store,
+            output=args.output,
+            training_recipe=args.training_recipe,
+            test_recipe=args.test_recipe,
+            workers=args.workers,
+        )
+        results = run_sections(settings, names, rerun=args.rerun)
+    except (ValueError, FileNotFoundError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    args.report.write_text(
+        render_report(results, command="uv run autotrace-ai release-benchmark"),
+        encoding="utf-8",
+        newline="\n",
+    )
+    print(f"report       : {args.report}")
+    return EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line and return the exit code."""
     args = _build_parser().parse_args(argv)
     if args.command == "simulate":
         return _simulate(args)
+    if args.command == "quick-demo":
+        return _quick_demo(args)
+    if args.command == "release-benchmark":
+        return _release_benchmark(args)
     if args.command == "compare":
         return _compare(args)
     if args.command == "evaluate":
