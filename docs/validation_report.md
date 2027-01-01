@@ -1,7 +1,8 @@
 # Validation report
 
-State of the project on 2026-12-31, package version 0.1.1. It covers what was tested, what was
-measured and what is still open. All of it is simulation. It is not a safety assessment of a
+State of the project on 2026-12-31, package version 0.1.1. The results from GitHub were added on
+2027-01-01, after the merge of pull request #9 (commit `eb7c61a`). It covers what was tested, what
+was measured and what is still open. All of it is simulation. It is not a safety assessment of a
 driving system.
 
 Machine: Intel Core i5-6200U (2 cores, 4 threads), 7.9 GB memory, no GPU, Windows 10. The
@@ -17,21 +18,21 @@ container ran on the same machine in Docker Desktop 29.10.2.
 | Scenario minimization | **Verified** | 36 of 36 failures preserved, checked independently |
 | Regression suite | **Verified** | 9 of 9 cases with the corrected version; a defective one is rejected |
 | Installation from scratch on Windows | **Verified** | empty folder and empty package cache |
-| CPU container and dashboard service | **Verified** | built and run; workflow passed without network |
+| Clean installation on Linux without a container | **Verified** | on GitHub's Ubuntu machine; quick demo 8 of 8 |
+| CPU container and dashboard service | **Verified** | built and run here and on GitHub; quick demo passed without network |
+| Deployment workflow on GitHub | **Verified** | all three jobs passed on the pull request and on `main` |
 | Operation without a key | **Verified** | both installations ran without one |
 | Blind diagnosis | **Partially verified** | 86.0% on new failures, but weak for cut-ins and only for known fault types |
 | Failure clustering | **Partially verified** | runs and repeats, but the clusters do not separate the faults |
 | Agent with fixed rules | **Partially verified** | evidence is sound; loosely worded requests fail (1 of 15) |
 | Requirements | **Partially verified** | one criterion not met, four partly met |
 | Dashboard in a browser | **Partially verified** | checked by hand in Chrome on Windows in Phase 13; layout is not tested |
-| Deployment workflow on GitHub | **Not verified** | written, but it runs only after a push |
-| Clean installation on Linux without a container | **Not verified** | part of the same workflow |
 | Agent with a language model | **Not verified** | never evaluated; needs a paid service |
 | Other simulators, real vehicles, automotive standards | **Not verified** | out of scope |
 
 **Overall:** ready to be shown and used as a research and portfolio project on one machine. It
-is not ready for a tagged release, because it has no licence and the deployment workflow has not
-run. It must not be offered on a network, because the dashboard has no login.
+is not ready for a tagged release, because it has no licence. It must not be offered on a network,
+because the dashboard has no login.
 
 ## Tests
 
@@ -46,6 +47,9 @@ Run on the final code with `uv run pytest --cov`, split into parts that ran at t
 
 The two skipped tests call a paid language model. `ruff check`, `ruff format --check` and strict
 `mypy` report no problem. No test was removed or weakened in this phase.
+
+The [CI run on `main`](https://github.com/ajithakilaru/AutoTraceAI/actions/runs/53182506566) gave the same totals on Ubuntu and on Windows: 1,613
+passed, none failed, 2 skipped, coverage 93%.
 
 Coverage of lines and branches is 93% overall. By package:
 
@@ -81,8 +85,8 @@ No unfinished stubs were found in `src`.
 
 - Every example scenario ran with every example fault in two separate processes. All 72 pairs
   agree in telemetry, verdict and metrics. The only field left out is the time stamp.
-- The committed golden runs match bit for bit on this machine. For the previous version, CI
-  confirmed this on Linux and Windows.
+- The committed golden runs match bit for bit on this machine and, in the
+  [simulation workflow](https://github.com/ajithakilaru/AutoTraceAI/actions/runs/53182506572), on Linux and Windows.
 - The investigation and minimization demonstrations are generated again by tests and compared.
 - Not shown: other processor architectures and other dependency versions.
 
@@ -180,10 +184,12 @@ idle.
 | `docker compose up`, dashboard | healthy after about 1 min; page and health check answer on 127.0.0.1 |
 | Restrictions | user 10001, read-only file system, no capabilities, only the data folder writable |
 | Installing the wheel alone | not supported: it holds no configuration or sample data |
-| GitHub workflow | written, **not executed** |
+| [Deployment workflow on `main`](https://github.com/ajithakilaru/AutoTraceAI/actions/runs/53182506546), clean installation | Ubuntu and Windows: quick demo 8 of 8 |
+| The same workflow, container | built; quick demo 8 of 8 with networking off; dashboard healthy, user 10001, on 127.0.0.1 only |
 
 The clean installation was tried shortly before the last corrections to the evaluation code and
-to the dashboard address option. The container was built from the final code.
+to the dashboard address option; the workflow repeated it with the final code. The container was
+built from the final code. The workflow does not open the dashboard in a browser.
 
 The demonstration dataset is [datasets/sample](../datasets/sample): 18 runs with their own seed.
 None of its scenarios occurs in another dataset, and a test regenerates it and compares the digest.
@@ -208,14 +214,13 @@ has no licence.**
 ## Unresolved
 
 1. The owner has to choose a licence.
-2. The deployment workflow has to pass on GitHub.
-3. The default order of counterfactual tests should be replaced; `rule_suspicion` needs no
+2. The default order of counterfactual tests should be replaced; `rule_suspicion` needs no
    training and took 2.36 tests. This changes stored results and was left for a separate decision.
-4. Lateral control: implement it or change the requirement.
-5. The agent needs a language model for loosely worded requests, and none has been evaluated.
-6. Distance faults in cut-ins are often missed, partly because the sensor does not see the
+3. Lateral control: implement it or change the requirement.
+4. The agent needs a language model for loosely worded requests, and none has been evaluated.
+5. Distance faults in cut-ins are often missed, partly because the sensor does not see the
    vehicle that collides.
-7. Pillow should be updated when a fixed version appears.
-8. Commands start slowly.
+6. Pillow should be updated when a fixed version appears.
+7. Commands start slowly.
 
 More limits are listed in [limitations.md](limitations.md).
