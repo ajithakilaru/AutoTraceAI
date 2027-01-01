@@ -119,5 +119,5 @@ Code paths are relative to `src/autotrace_ai/`, tests to `tests/`.
 | NFR-07 AC1 | Met | `__init__.py` | `unit/test_smoke.py::test_subpackage_imports` | - |
 | NFR-07 AC2 | Met | - | `integration/test_boundary.py::test_only_the_backend_module_imports_the_simulator`, `integration/test_boundary.py::test_the_investigation_engine_reaches_no_ground_truth_indirectly` | - |
 | NFR-08 AC1 | Met | - | `regression/test_regression.py::test_workflows_cover_every_required_step` | - |
-| NFR-09 AC1 | Met | - | - | Inspection: docs/third_party_licenses.md. The project itself has no licence yet. |
+| NFR-09 AC1 | Met | - | - | Inspection: docs/third_party_licenses.md. The project itself is under Apache 2.0 (LICENSE). |
 | NFR-10 AC1 | Met | - | - | CI job *tests* on Ubuntu and Windows. |

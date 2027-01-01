@@ -442,7 +442,6 @@ Details in [datasets.md](datasets.md).
   every scenario type. The sample store has too few, so the quick demo uses the trained model.
 - Pillow 13.0.0 has a published vulnerability in its `ImageMath` module (CVE-2026-137940) without a
   fixed version on 2026-12-31. The project does not use that module.
-- The project has no licence yet.
 
 ## Data
 

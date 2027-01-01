@@ -33,7 +33,7 @@ campaigns. Phases 8 to 15 keep their numbers (ADR-027).
 | 11 | Regression test generation | Complete (2026-12-30) |
 | 12 | Agentic orchestration | Complete (2026-12-30) |
 | 13 | Dashboard | Complete (2026-12-31) |
-| 14 | Evaluation and release | Evaluated (2026-12-31); licence and tagged release open |
+| 14 | Evaluation and release | Evaluated (2026-12-31); tagged release open |
 | 15 | Optional: PyTorch research extension | Complete (2026-12-29): CPU telemetry autoencoder |
 | Later | Optional: CARLA backend | Not scheduled |
 
@@ -49,7 +49,7 @@ Project skeleton, tooling and design documents.
 Exit criteria: lint, format check, type check and tests pass locally and in CI. Met;
 the first CI run passed on Ubuntu and Windows.
 
-Open item carried forward: no license has been chosen.
+The licence, left open here, was chosen after Phase 14: Apache 2.0.
 
 ## Phase 2: Domain schemas and interfaces (complete)
 
@@ -503,7 +503,7 @@ Requirements: NFR-05, NFR-08, NFR-10.
   licence inventory (ADR-052, [deployment.md](deployment.md)).
 - Results, open issues and the readiness assessment: [validation_report.md](validation_report.md).
 
-Open: a licence, which only the owner can choose, a tagged release, and the gaps named in
+The project is licensed under Apache 2.0. Open: a tagged release, and the gaps named in
 [traceability.md](traceability.md).
 
 Exit criteria: a reader can reproduce every published number from the README.

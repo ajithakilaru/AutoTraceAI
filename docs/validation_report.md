@@ -31,8 +31,8 @@ container ran on the same machine in Docker Desktop 29.10.2.
 | Other simulators, real vehicles, automotive standards | **Not verified** | out of scope |
 
 **Overall:** ready to be shown and used as a research and portfolio project on one machine. It
-is not ready for a tagged release, because it has no licence. It must not be offered on a network,
-because the dashboard has no login.
+has a licence since 2027-01-01, but no release has been tagged. It must not be offered on a
+network, because the dashboard has no login.
 
 ## Tests
 
@@ -208,19 +208,18 @@ None of its scenarios occurs in another dataset, and a test regenerates it and c
 ## Licences
 
 The runtime packages are permissive, except `pygame-ce` (LGPL) and `certifi` and `meteorjson`
-(MPL 2.0 in part); see [third_party_licenses.md](third_party_licenses.md). **The project itself
-has no licence.**
+(MPL 2.0 in part); see [third_party_licenses.md](third_party_licenses.md). The project itself
+is under the [Apache License 2.0](../LICENSE), added on 2027-01-01.
 
 ## Unresolved
 
-1. The owner has to choose a licence.
-2. The default order of counterfactual tests should be replaced; `rule_suspicion` needs no
+1. The default order of counterfactual tests should be replaced; `rule_suspicion` needs no
    training and took 2.36 tests. This changes stored results and was left for a separate decision.
-3. Lateral control: implement it or change the requirement.
-4. The agent needs a language model for loosely worded requests, and none has been evaluated.
-5. Distance faults in cut-ins are often missed, partly because the sensor does not see the
+2. Lateral control: implement it or change the requirement.
+3. The agent needs a language model for loosely worded requests, and none has been evaluated.
+4. Distance faults in cut-ins are often missed, partly because the sensor does not see the
    vehicle that collides.
-6. Pillow should be updated when a fixed version appears.
-7. Commands start slowly.
+5. Pillow should be updated when a fixed version appears.
+6. Commands start slowly.
 
 More limits are listed in [limitations.md](limitations.md).

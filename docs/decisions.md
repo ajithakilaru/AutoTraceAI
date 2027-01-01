@@ -1228,3 +1228,17 @@ Decision:
 
 Consequences: The shared simulator and the shared author of faults and features remain; a fresh
 seed does not remove them (see limitations).
+
+## ADR-053: The project is licensed under Apache 2.0
+
+Date: 2027-01-01. Status: Accepted. Decided by the owner.
+
+Context: The repository was public without a licence, so others could not reuse the code.
+
+Decision: The Apache License, Version 2.0, in its unchanged text in `LICENSE`. It is permissive
+like MIT and also grants patent rights explicitly. The copyright line is in the README. The
+package metadata names the licence, and the wheel and the container image include its text.
+
+Consequences: Others may use, change and distribute the code under the terms of the licence,
+which excludes any warranty. The dependencies keep their own licences
+([third_party_licenses.md](third_party_licenses.md)).
